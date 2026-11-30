@@ -39,6 +39,16 @@ Built with Node.js 22 and PostgreSQL 16; the dashboard is plain JavaScript with 
 
 PodSovereign was called FeedHost early on. A few internal names still use `feedhost` (the Docker project, the database, and the `FEEDHOST_*` settings in `.env`) so existing installs keep working through updates; leave them as they are.
 
+## Podcast Migration Code of Practice
+
+PodSovereign supports James Cridland's [Podcast Migration Code of Practice](https://podnews.net/article/migration-code-of-practice):
+
+1. **Respects the lock.** A feed with `<podcast:locked>yes</podcast:locked>` can't be imported until its owner unlocks it.
+2. **Supports the lock.** Every show has a lock setting and lock owner, written into its feed.
+3. **Tells the original owner.** The feed's owner address is emailed when an import starts (once email is set up under Site settings).
+4. **No monetisation before the redirect.** PodSovereign inserts no ads, and imported shows aren't changed until the old host's redirect is confirmed.
+5. **No one-click directory distribution.** It never submits shows to Apple Podcasts, Spotify or other directories. Podping is off after an import until the move checklist confirms the redirect.
+
 ## Install
 
 On a fresh Ubuntu Server (22.04 or newer) or Debian machine, paste this into the terminal:
