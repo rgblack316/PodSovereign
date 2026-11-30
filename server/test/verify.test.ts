@@ -226,6 +226,18 @@ describe('verification flow', () => {
     assert.equal(done.verifiedMethod, 'email');
   });
 
+  test('the feed’s owner is told when an import starts, once', async () => {
+    const before = smtp.messages.length;
+    const j = await startImport(admin, 'notified', 'a7777777');
+    assert.equal(smtp.messages.length, before, 'nothing is sent while still waiting to verify');
+    await admin.post(`/api/imports/${j.id}/skip-verification`);
+    await runWorker();
+    const notices = smtp.messages.slice(before).filter((m) => /is being copied to/.test(m.subject));
+    assert.equal(notices.length, 1);
+    assert.deepEqual(notices[0]!.to, ['owner@example.com']);
+    assert.match(notices[0]!.text, /redirect/);
+  });
+
   test('too many wrong codes locks the code', async () => {
     const j = await startImport(pod, 'locked-code', 'd4444444');
     await pod.post(`/api/imports/${j.id}/send-code`);

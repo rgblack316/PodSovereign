@@ -9,7 +9,7 @@ Clone it and run your own: the site's name, logo, favicon and web address are al
 ## Features
 
 **Moving a show here**
-- Import from any RSS feed, with ownership verification (a `podcast:txt` tag or a code emailed to the feed's owner; admins can skip it)
+- Import from any RSS feed, with ownership verification (a `podcast:txt` tag or a code emailed to the feed's owner; admins can skip it); the feed's owner is emailed when an import starts
 - Every file is copied: audio, video, artwork, transcripts, chapters, people images, and images inside show notes and chapter files
 - Lossless: every tag round-trips, including ones the app doesn't know
 - A move checklist: media copied, a check that the old host's 301 redirect is in place, then Podping

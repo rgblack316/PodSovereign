@@ -15,7 +15,7 @@ import { chapterImageUrls, collectMediaRefs, rewriteChapterImages, type MediaKin
 import { parseFeed } from '../feed/parser.js';
 import type { Feed } from '../feed/types.js';
 import { claimMove, runMove } from '../storage/move.js';
-import { expireVerifications, feedHasToken, newToken, ownerEmail, previewOf } from './verify.js';
+import { expireVerifications, feedHasToken, newToken, notifyOriginalOwner, ownerEmail, previewOf } from './verify.js';
 import { activeStore, localPath, storeFor } from '../storage/store.js';
 import { mediaPath, mediaPrefix, RESERVED_SLUGS } from '../urls.js';
 import { downloadToFile, FetchError, fetchFeedText, withRetry } from './http.js';
@@ -195,6 +195,8 @@ async function fetchAndSave(deps: ImporterDeps, job: ImportJob, warnings: string
       return null;
     }
   }
+
+  await notifyOriginalOwner(db, config, job.id, feed);
 
   await setProgress(db, job.id, { stage: 'saving', episodes: feed.items.length });
   const { podcastId, slug } = await db.tx(async (q) => {
