@@ -185,6 +185,37 @@ export async function checkCode(db: Db, jobId: string, userId: string, code: unk
   await markVerified(db, jobId, 'email');
 }
 
+/**
+ * Tell the feed's owner address that an import of their show is starting
+ * (Podnews migration code of practice). Sent once per import, whichever way
+ * ownership was proven. Never blocks the import: email problems are ignored.
+ */
+export async function notifyOriginalOwner(db: Db, config: Config, jobId: string, feed: Feed): Promise<boolean> {
+  const to = ownerEmail(feed);
+  if (!config.mail || !to) return false;
+  const claimed = await db.query(`UPDATE import_jobs SET notified_at = now() WHERE id = $1 AND notified_at IS NULL`, [jobId]);
+  if (!claimed.rowCount) return false;
+  const title = feed.channel.title || 'your podcast';
+  try {
+    await sendEmail(config, {
+      to,
+      subject: `${title} is being copied to ${config.siteName}`,
+      text: [
+        `The podcast “${title}” is being copied to ${config.siteName} (${config.publicBaseUrl}).`,
+        '',
+        `Nothing at your current host is changed or removed, and your current feed keeps working.`,
+        `The new copy won't take over until you set up a redirect from your old feed to the new one.`,
+        '',
+        `If this wasn't you or someone you authorised, contact the administrator of ${config.siteName}, and consider setting <podcast:locked> to yes in your feed to block imports.`,
+      ].join('\n'),
+    });
+    return true;
+  } catch {
+    await db.query(`UPDATE import_jobs SET notified_at = NULL WHERE id = $1`, [jobId]).catch(() => {});
+    return false;
+  }
+}
+
 export async function cancelImport(db: Db, jobId: string, userId: string): Promise<void> {
   const mine = /^[0-9a-f-]{36}$/i.test(jobId)
     ? await maybeOne<{ status: string }>(db, `SELECT status FROM import_jobs WHERE id = $1 AND user_id = $2`, [jobId, userId])

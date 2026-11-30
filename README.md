@@ -9,7 +9,7 @@ Clone it and run your own: the site's name, logo, favicon and web address are al
 ## Features
 
 **Moving a show here**
-- Import from any RSS feed, with ownership verification (a `podcast:txt` tag or a code emailed to the feed's owner; admins can skip it)
+- Import from any RSS feed, with ownership verification (a `podcast:txt` tag or a code emailed to the feed's owner; admins can skip it); the feed's owner is emailed when an import starts
 - Every file is copied: audio, video, artwork, transcripts, chapters, people images, and images inside show notes and chapter files
 - Lossless: every tag round-trips, including ones the app doesn't know
 - A move checklist: media copied, a check that the old host's 301 redirect is in place, then Podping
@@ -38,6 +38,16 @@ Clone it and run your own: the site's name, logo, favicon and web address are al
 Built with Node.js 22 and PostgreSQL 16; the dashboard is plain JavaScript with no build step.
 
 PodSovereign was called FeedHost early on. A few internal names still use `feedhost` (the Docker project, the database, and the `FEEDHOST_*` settings in `.env`) so existing installs keep working through updates; leave them as they are.
+
+## Podcast Migration Code of Practice
+
+PodSovereign supports James Cridland's [Podcast Migration Code of Practice](https://podnews.net/article/migration-code-of-practice):
+
+1. **Respects the lock.** A feed with `<podcast:locked>yes</podcast:locked>` can't be imported until its owner unlocks it.
+2. **Supports the lock.** Every show has a lock setting and lock owner, written into its feed.
+3. **Tells the original owner.** The feed's owner address is emailed when an import starts (once email is set up under Site settings).
+4. **No monetisation.** PodSovereign inserts no ads and has no paid placements, so nothing is monetised before the redirect.
+5. **No one-click directory distribution.** It never submits shows to Apple Podcasts, Spotify or other directories. Podping is off for imported shows, and the move checklist checks the old host's 301 redirect before you turn it on.
 
 ## Install
 
