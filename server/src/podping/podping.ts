@@ -15,7 +15,7 @@ import { feedPath } from '../urls.js';
 import { queueBuild, sendDueBuilds } from '../sitebuild/sitebuild.js';
 
 /** Why the feed changed. Kept for the show's Podping history; the hub reads the feed itself. */
-export type PingReason = 'update' | 'live' | 'liveEnd';
+export type PingReason = 'update' | 'live' | 'liveEnd' | 'scheduled';
 
 const MAX_ATTEMPTS = 6;
 /** How many finished notifications each show keeps (shown on its Podping tab). */

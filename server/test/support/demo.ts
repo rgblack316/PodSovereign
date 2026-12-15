@@ -78,7 +78,7 @@ const night = ids.find((r) => r.slug === 'night-shift')!.id;
 await db.query(`UPDATE podcasts SET redirect_status = 'ok', redirect_detail = 'The old feed permanently redirects here.', redirect_checked_at = now() WHERE id = $1`, [creek]);
 await setShowPodping(db, config, creek, true);
 await db.query(`DELETE FROM podping_queue`);
-const li = await createLiveItem(db, night, {
+const li = await createLiveItem(db, config, night, {
   title: 'Friday request line',
   start: new Date(Date.now() - 20 * 60_000).toISOString(),
   end: new Date(Date.now() + 100 * 60_000).toISOString(),
@@ -86,7 +86,7 @@ const li = await createLiveItem(db, night, {
   contentLinks: [{ href: 'https://youtube.com/live/nightshift', text: 'Watch on YouTube' }],
 });
 await setLiveStatus(db, config, night, li.id, 'live');
-await createLiveItem(db, night, {
+await createLiveItem(db, config, night, {
   title: 'Election night special',
   start: '2026-11-03T20:00:00-05:00',
   streamUrl: 'https://stream.johnscreekstudios.com/nightshift.mp3',

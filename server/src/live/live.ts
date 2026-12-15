@@ -202,7 +202,7 @@ async function save(q: Queryable, podcastId: string, id: string, item: LiveItem,
   await invalidateFeedCache(q, podcastId);
 }
 
-export async function createLiveItem(q: Queryable, podcastId: string, input: LiveInput): Promise<LiveItem> {
+export async function createLiveItem(q: Queryable, config: Config, podcastId: string, input: LiveInput): Promise<LiveItem> {
   const blank: LiveItem = {
     id: '',
     status: 'pending',
@@ -227,19 +227,22 @@ export async function createLiveItem(q: Queryable, podcastId: string, input: Liv
     [podcastId, JSON.stringify(attrsFor(item, {})), JSON.stringify(applyToChildren(item, []))],
   );
   await invalidateFeedCache(q, podcastId);
+  await queuePing(q, config, podcastId, 'scheduled'); // apps learn a live show is coming
   return { ...item, id: r.id };
 }
 
-export async function updateLiveItem(q: Queryable, podcastId: string, liveId: string, input: LiveInput): Promise<LiveItem> {
+/** Editing a show that hasn't started yet (time, title, stream) sends a Podping "scheduled". */
+export async function updateLiveItem(q: Queryable, config: Config, podcastId: string, liveId: string, input: LiveInput): Promise<LiveItem> {
   const row = await getRow(q, podcastId, liveId);
   const item = applyInput(toLiveItem(row.id, row.attributes, row.children ?? []), input, false);
   await save(q, podcastId, row.id, item, row);
+  if (item.status === 'pending') await queuePing(q, config, podcastId, 'scheduled');
   return toLiveItem(row.id, attrsFor(item, row.attributes), applyToChildren(item, row.children ?? []));
 }
 
 /**
  * Change status. Going live sends a Podping "live"; ending (from live) sends
- * "liveEnd" and stamps the end time if it's missing or still in the future.
+ * "liveEnd"; putting an ended show back on the schedule sends "scheduled". Ending stamps the end time if it's missing or still in the future.
  */
 export async function setLiveStatus(
   q: Queryable,
@@ -259,13 +262,15 @@ export async function setLiveStatus(
 
   if (before.status !== 'live' && item.status === 'live') await queuePing(q, config, podcastId, 'live');
   if (before.status === 'live' && item.status !== 'live') await queuePing(q, config, podcastId, 'liveEnd');
+  if (before.status === 'ended' && item.status === 'pending') await queuePing(q, config, podcastId, 'scheduled');
   return toLiveItem(row.id, attrsFor(item, row.attributes), applyToChildren(item, row.children ?? []));
 }
 
-/** Remove a live item. Removing one that's live counts as the show ending (Podping "liveEnd"). */
+/** Remove a live item. Removing one that's live counts as the show ending (Podping "liveEnd"); removing a scheduled one sends an "update". */
 export async function deleteLiveItem(q: Queryable, config: Config, podcastId: string, liveId: string): Promise<void> {
   const row = await getRow(q, podcastId, liveId);
   await q.query(`DELETE FROM tag_elements WHERE id = $1`, [row.id]);
   await invalidateFeedCache(q, podcastId);
   if (row.attributes.status === 'live') await queuePing(q, config, podcastId, 'liveEnd');
+  else if (row.attributes.status !== 'ended') await queuePing(q, config, podcastId, 'update'); // a scheduled show was cancelled
 }

@@ -3230,7 +3230,7 @@ async function tabPodping(p, canEdit, reload) {
       }
     },
   });
-  const reasons = { update: 'Feed updated', live: 'Went live', liveEnd: 'Live show ended' };
+  const reasons = { update: 'Feed updated', scheduled: 'Live show scheduled', live: 'Went live', liveEnd: 'Live show ended' };
   return h('div', null,
     h('section', { class: 'panel' },
       h('h2', null, 'Podping'),

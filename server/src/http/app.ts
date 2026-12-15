@@ -887,14 +887,14 @@ export function createApp(deps: AppDeps) {
   router.post('/api/podcasts/:id/live', async (ctx) => {
     const { podcastId } = await requirePodcast(ctx, 'editor');
     const body = await readJson(ctx.req);
-    const item = await db.tx((q) => createLiveItem(q, podcastId, body));
+    const item = await db.tx((q) => createLiveItem(q, config, podcastId, body));
     sendJson(ctx.res, 201, { liveItem: item });
   });
 
   router.patch('/api/podcasts/:id/live/:liveId', async (ctx) => {
     const { podcastId } = await requirePodcast(ctx, 'editor');
     const body = await readJson(ctx.req);
-    const item = await db.tx((q) => updateLiveItem(q, podcastId, ctx.params.liveId!, body));
+    const item = await db.tx((q) => updateLiveItem(q, config, podcastId, ctx.params.liveId!, body));
     sendJson(ctx.res, 200, { liveItem: item });
   });
 
