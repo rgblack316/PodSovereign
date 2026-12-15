@@ -2902,6 +2902,9 @@ function categorySelect(all, current, optional) {
   };
 }
 
+let detailsTab = 'artwork';
+let detailsTabFor = null;
+
 async function tabDetails(p, canEdit, reload) {
   const d = await api('GET', `/api/podcasts/${p.id}/details`);
   const s = d.show;
@@ -2981,6 +2984,95 @@ async function tabDetails(p, canEdit, reload) {
   const txtEd = txtEditor({ list: txt, onChange: mark('txt') });
   const other = h('textarea', { class: 'code', id: 'show-other-tags', rows: Math.min(16, Math.max(4, (s.otherTags.match(/\n/g)?.length ?? 0) + 2)), spellcheck: 'false' }, s.otherTags);
 
+  const parts = [
+    ['artwork', 'Artwork', h('section', { class: 'panel' },
+      h('h2', null, 'Artwork'), artSlot)],
+    ['about', 'About the show', h('section', { class: 'panel' },
+      h('h2', null, 'About the show'),
+      field('Title', title),
+      field('Description', desc, 'What the show is about. Directories show this on the show page.'),
+      h('div', { class: 'row' }, field('Author', author), h('div', { class: 'field' }, h('label', { for: (lang.id = 'show-lang') }, 'Language'), lang, langList)),
+      h('div', { class: 'row' }, field('Category', cats[0].el), field('Second category', cats[1].el), field('Third category', cats[2].el)),
+      h('div', { class: 'row' }, field('Owner name', ownerName), field('Owner email', ownerEmail)),
+      h('label', { class: 'switch', style: 'margin:4px 0 4px' }, hideEmail, 'Hide owner email in the feed'),
+      h('p', { class: 'hint', style: 'margin-bottom:16px' }, 'Keeps the email out of your public feed, away from spam. Apple, Spotify and other hosts email this address to confirm you own the show, so turn hiding off while you claim the show somewhere or move it to another host.'),
+      h('div', { class: 'row' }, field('Website', link), field('Copyright', copyright)),
+      h('div', { class: 'row' }, field('Show type', type), h('div', { class: 'field' }, h('label', { class: 'check' }, explicit, 'Explicit content'))))],
+    ['people', 'People', h('section', { class: 'panel' },
+      h('h2', null, 'People'),
+      h('p', { class: 'muted' }, 'Hosts and regular crew. Podcasting 2.0 apps show them with every episode, unless an episode lists its own people.'),
+      pEditor.el)],
+    ['locations', 'Locations', h('section', { class: 'panel' },
+      h('h2', null, 'Locations'),
+      h('p', { class: 'muted' }, 'Where the show is made, or the places it covers. Episodes can list their own.'),
+      locEditor)],
+    ['value', 'Value for value', h('section', { class: 'panel' },
+      h('h2', null, 'Value for value'),
+      h('p', { class: 'muted' }, 'Lightning payments (sats) that listeners can stream or boost from Podcasting 2.0 apps such as Fountain, Podverse and Castamatic. Episodes can have their own split.'),
+      vEditor.el)],
+    ['support', 'Support links', h('section', { class: 'panel' },
+      h('h2', null, 'Support links'),
+      h('p', { class: 'muted' }, 'Where listeners can support the show: Patreon, a tip jar, merch and so on. Apps show these as buttons.'),
+      fEditor.el)],
+    ['podroll', 'Recommended shows', h('section', { class: 'panel' },
+      h('h2', null, 'Recommended shows'),
+      h('p', { class: 'muted' }, 'Other podcasts you recommend (a podroll). Apps that support it list them on your show page.'),
+      prEditor.el)],
+    ['schedule', 'Schedule and license', h('section', { class: 'panel' },
+      h('h2', null, 'Schedule and license'),
+      sched.el,
+      lic.el)],
+    ['more', 'More tags and options', h('section', { class: 'panel' },
+      h('h2', null, 'More tags and options'),
+      h('div', null,
+        h('div', { class: 'row' }, field('Medium', medium), field('Locked', locked, 'The lock names the owner email, unless it’s hidden.')),
+        oldLockOwner,
+        h('label', { class: 'check' }, complete, 'This show is finished: no more episodes'),
+        h('label', { class: 'check', style: 'margin-top:8px' }, block, 'Hide this show from Apple Podcasts'),
+        h('div', { class: 'field', style: 'margin-top:16px' },
+          h('label', null, 'Text records'), txtEd.el,
+          h('p', { class: 'hint' }, 'Short values that services read from your feed, such as ownership verification codes. Old ones can be removed once they’ve done their job.')),
+        h('div', { class: 'field', style: 'margin-top:16px' },
+          h('label', { for: 'show-other-tags' }, 'Other tags'), other,
+          h('p', { class: 'hint' }, 'Any other iTunes or Podcasting 2.0 channel tags, as XML: trailers, images, chat, social interaction and so on. Live shows are on the Episodes tab.')),
+        field('New feed address', newFeed, 'Sets <itunes:new-feed-url>. Leave blank unless you’re moving this show away from here.'),
+        s.podcastGuid ? h('p', { class: 'hint' }, `Podcast GUID: ${s.podcastGuid}`) : null))],
+  ];
+  if (detailsTabFor !== p.id) detailsTab = parts[0][0];
+  detailsTabFor = p.id;
+  const dButtons = new Map();
+  const dPanels = new Map();
+  const showTab = (id, focus) => {
+    if (!dPanels.has(id)) id = parts[0][0];
+    detailsTab = id;
+    for (const [k] of parts) {
+      const on = k === id;
+      dButtons.get(k).setAttribute('aria-selected', on ? 'true' : 'false');
+      dButtons.get(k).tabIndex = on ? 0 : -1;
+      dPanels.get(k).hidden = !on;
+    }
+    if (focus) dButtons.get(id).focus();
+  };
+  const tabs = h('div', null,
+    h('div', { class: 'tabs ep-tabs', role: 'tablist', 'aria-label': 'Show details sections',
+      onkeydown: (ev) => {
+        const i = parts.findIndex(([k]) => k === detailsTab);
+        const to = ev.key === 'ArrowRight' ? i + 1 : ev.key === 'ArrowLeft' ? i - 1 : ev.key === 'Home' ? 0 : ev.key === 'End' ? parts.length - 1 : null;
+        if (to === null) return;
+        ev.preventDefault();
+        showTab(parts[(to + parts.length) % parts.length][0], true);
+      } },
+    parts.map(([k, label]) => {
+      const b = h('button', { type: 'button', role: 'tab', id: `sd-t-${k}`, 'aria-controls': `sd-tab-${k}`, onclick: () => showTab(k) }, label);
+      dButtons.set(k, b);
+      return b;
+    })),
+    parts.map(([k, , el]) => {
+      const panel = h('div', { id: `sd-tab-${k}`, class: 'tabpanel', role: 'tabpanel', 'aria-labelledby': `sd-t-${k}`, hidden: true }, el);
+      dPanels.set(k, panel);
+      return panel;
+    }));
+
   const form = h('form', {
     novalidate: true,
     onsubmit: (ev) => {
@@ -3017,67 +3109,17 @@ async function tabDetails(p, canEdit, reload) {
           await refreshPodcasts();
           reload();
         } catch (e) {
+          if (/title/i.test(e.message ?? '')) showTab('about');
           showError(err, e);
         }
       });
     },
   },
-  h('fieldset', { class: 'plain', disabled: !canEdit },
-    h('section', { class: 'panel' },
-      h('h2', null, 'Artwork'), artSlot),
-    h('section', { class: 'panel' },
-      h('h2', null, 'About the show'),
-      field('Title', title),
-      field('Description', desc, 'What the show is about. Directories show this on the show page.'),
-      h('div', { class: 'row' }, field('Author', author), h('div', { class: 'field' }, h('label', { for: (lang.id = 'show-lang') }, 'Language'), lang, langList)),
-      h('div', { class: 'row' }, field('Category', cats[0].el), field('Second category', cats[1].el), field('Third category', cats[2].el)),
-      h('div', { class: 'row' }, field('Owner name', ownerName), field('Owner email', ownerEmail)),
-      h('label', { class: 'switch', style: 'margin:4px 0 4px' }, hideEmail, 'Hide owner email in the feed'),
-      h('p', { class: 'hint', style: 'margin-bottom:16px' }, 'Keeps the email out of your public feed, away from spam. Apple, Spotify and other hosts email this address to confirm you own the show, so turn hiding off while you claim the show somewhere or move it to another host.'),
-      h('div', { class: 'row' }, field('Website', link), field('Copyright', copyright)),
-      h('div', { class: 'row' }, field('Show type', type), h('div', { class: 'field' }, h('label', { class: 'check' }, explicit, 'Explicit content')))),
-    h('section', { class: 'panel' },
-      h('h2', null, 'People'),
-      h('p', { class: 'muted' }, 'Hosts and regular crew. Podcasting 2.0 apps show them with every episode, unless an episode lists its own people.'),
-      pEditor.el),
-    h('section', { class: 'panel' },
-      h('h2', null, 'Locations'),
-      h('p', { class: 'muted' }, 'Where the show is made, or the places it covers. Episodes can list their own.'),
-      locEditor),
-    h('section', { class: 'panel' },
-      h('h2', null, 'Value for value'),
-      h('p', { class: 'muted' }, 'Lightning payments (sats) that listeners can stream or boost from Podcasting 2.0 apps such as Fountain, Podverse and Castamatic. Episodes can have their own split.'),
-      vEditor.el),
-    h('section', { class: 'panel' },
-      h('h2', null, 'Support links'),
-      h('p', { class: 'muted' }, 'Where listeners can support the show: Patreon, a tip jar, merch and so on. Apps show these as buttons.'),
-      fEditor.el),
-    h('section', { class: 'panel' },
-      h('h2', null, 'Recommended shows'),
-      h('p', { class: 'muted' }, 'Other podcasts you recommend (a podroll). Apps that support it list them on your show page.'),
-      prEditor.el),
-    h('section', { class: 'panel' },
-      h('h2', null, 'Schedule and license'),
-      sched.el,
-      lic.el),
-    h('section', { class: 'panel' }, h('details', { open: s.otherTags ? true : null },
-      h('summary', null, 'More tags and options'),
-      h('div', { style: 'margin-top:16px' },
-        h('div', { class: 'row' }, field('Medium', medium), field('Locked', locked, 'The lock names the owner email, unless it’s hidden.')),
-        oldLockOwner,
-        h('label', { class: 'check' }, complete, 'This show is finished: no more episodes'),
-        h('label', { class: 'check', style: 'margin-top:8px' }, block, 'Hide this show from Apple Podcasts'),
-        h('div', { class: 'field', style: 'margin-top:16px' },
-          h('label', null, 'Text records'), txtEd.el,
-          h('p', { class: 'hint' }, 'Short values that services read from your feed, such as ownership verification codes. Old ones can be removed once they’ve done their job.')),
-        h('div', { class: 'field', style: 'margin-top:16px' },
-          h('label', { for: 'show-other-tags' }, 'Other tags'), other,
-          h('p', { class: 'hint' }, 'Any other iTunes or Podcasting 2.0 channel tags, as XML: trailers, images, chat, social interaction and so on. Live shows are on the Episodes tab.')),
-        field('New feed address', newFeed, 'Sets <itunes:new-feed-url>. Leave blank unless you’re moving this show away from here.'),
-        s.podcastGuid ? h('p', { class: 'hint' }, `Podcast GUID: ${s.podcastGuid}`) : null))),
+  h('fieldset', { class: 'plain', disabled: !canEdit }, tabs,
     err,
     canEdit ? h('div', { class: 'actions', style: 'margin-bottom:24px' }, h('button', { class: 'primary', type: 'submit' }, 'Save show details')) : null));
 
+  showTab(detailsTab);
   return h('div', null, d.checklist.length ? checklistPanel(d.checklist) : null, form);
 }
 
