@@ -4155,6 +4155,8 @@ async function refreshSetup() {
   applyBranding();
 }
 
+let siteTab = 'name';
+
 async function viewSite() {
   const [{ settings: s }, storage, backups, usage] = await Promise.all([api('GET', '/api/admin/site'), api('GET', '/api/admin/storage'), api('GET', '/api/admin/backups'), api('GET', '/api/admin/storage-usage')]);
   const remoteStorage = storage.current.provider !== 'local';
@@ -4280,7 +4282,7 @@ async function viewSite() {
   field('Site address', base, 'Just the address, without a path, for example https://podcasts.example.com.'),
   useHere,
   remoteStorage
-    ? h('p', { class: 'hint' }, `Episode files are served from ${storage.current.publicBase} (see Media storage below).`)
+    ? h('p', { class: 'hint' }, `Episode files are served from ${storage.current.publicBase} (see the Media storage tab).`)
     : field('Media address (optional)', media, 'Leave blank to serve episode files from the site address. Set it to a pull-through CDN address that fetches from this server.'),
   s.previousHosts.length ? h('p', { class: 'hint' }, `Requests that reach this server at ${s.previousHosts.join(', ')} are redirected to the current address.`) : null,
   s.showCount ? h('p', { class: 'warn-note' }, 'Changing this after shows are live moves every feed. Subscribers only follow along if the old address still reaches this server.') : null,
@@ -4306,26 +4308,63 @@ async function viewSite() {
     },
   });
 
-  return h('div', { class: 'page' },
-    h('div', { class: 'page-head' }, h('h1', null, 'Site settings'),
-      h('p', { class: 'muted' }, 'These apply to the whole site and every podcaster on it.')),
-    brandForm,
-    addrForm,
-    updatePanel(),
-    storagePanel(storage),
-    usagePanel(usage),
-    verifyPanel(s),
-    backupsPanel(backups),
-    op3Panel(s),
-    auphonicSitePanel(s),
-    podchaptersSitePanel(s),
-    geminiSitePanel(s),
-    pscCatchupPanel(),
-    cloudflarePanel(s),
-    h('section', { class: 'panel' },
+  const parts = [
+    ['name', 'Name and logo', brandForm],
+    ['address', 'Web address', addrForm],
+    ['updates', 'Software updates', updatePanel()],
+    ['storage', 'Media storage', storagePanel(storage)],
+    ['usage', 'Storage used', usagePanel(usage)],
+    ['verify', 'Ownership verification', verifyPanel(s)],
+    ['backups', 'Backups', backupsPanel(backups)],
+    ['op3', 'OP3 stats', op3Panel(s)],
+    ['auphonic', 'Auphonic', auphonicSitePanel(s)],
+    ['podchapters', 'PodChapters', podchaptersSitePanel(s)],
+    ['gemini', 'Gemini', geminiSitePanel(s)],
+    ['psc', 'Podlove chapters', pscCatchupPanel()],
+    ['cloudflare', 'Cloudflare cache', cloudflarePanel(s)],
+    ['signups', 'Sign-ups', h('section', { class: 'panel' },
       h('h2', null, 'Sign-ups'),
       h('label', { class: 'switch', style: 'margin-top:12px' }, reg, 'Anyone can create an account'),
-      h('p', { class: 'hint', style: 'margin-top:8px' }, 'When off, only admins can add podcasters (under People).')));
+      h('p', { class: 'hint', style: 'margin-top:8px' }, 'When off, only admins can add podcasters (under People).'))],
+  ];
+  if (!parts.some(([k]) => k === siteTab)) siteTab = parts[0][0];
+  const buttons = new Map();
+  const panels = new Map();
+  const showTab = (id, focus) => {
+    if (!panels.has(id)) id = parts[0][0];
+    siteTab = id;
+    for (const [k] of parts) {
+      const on = k === id;
+      buttons.get(k).setAttribute('aria-selected', on ? 'true' : 'false');
+      buttons.get(k).tabIndex = on ? 0 : -1;
+      panels.get(k).hidden = !on;
+    }
+    if (focus) buttons.get(id).focus();
+  };
+  const bar = h('div', { class: 'tabs ep-tabs', role: 'tablist', 'aria-label': 'Site settings sections',
+    onkeydown: (ev) => {
+      const i = parts.findIndex(([k]) => k === siteTab);
+      const to = ev.key === 'ArrowRight' ? i + 1 : ev.key === 'ArrowLeft' ? i - 1 : ev.key === 'Home' ? 0 : ev.key === 'End' ? parts.length - 1 : null;
+      if (to === null) return;
+      ev.preventDefault();
+      showTab(parts[(to + parts.length) % parts.length][0], true);
+    } },
+  parts.map(([k, label]) => {
+    const b = h('button', { type: 'button', role: 'tab', id: `ss-t-${k}`, 'aria-controls': `ss-tab-${k}`, onclick: () => showTab(k) }, label);
+    buttons.set(k, b);
+    return b;
+  }));
+  const page = h('div', { class: 'page' },
+    h('div', { class: 'page-head' }, h('h1', null, 'Site settings'),
+      h('p', { class: 'muted' }, 'These apply to the whole site and every podcaster on it.')),
+    bar,
+    parts.map(([k, , el]) => {
+      const panel = h('div', { id: `ss-tab-${k}`, class: 'tabpanel', role: 'tabpanel', 'aria-labelledby': `ss-t-${k}`, hidden: true }, el);
+      panels.set(k, panel);
+      return panel;
+    }));
+  showTab(siteTab);
+  return page;
 }
 
 // ───────────── storage used ─────────────
