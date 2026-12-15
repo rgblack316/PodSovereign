@@ -3303,8 +3303,7 @@ async function tabPodping(p, canEdit, reload) {
         h('td', null, x.status === 'sent' ? h('span', { class: 'light on' }, 'Sent')
           : x.status === 'pending' ? h('span', { class: 'light warn' }, x.attempts ? `Retrying (${x.lastError})` : 'Waiting to send')
             : h('span', { class: 'light bad' }, `Gave up: ${x.lastError}`)),
-        h('td', { class: 'nowrap' }, fmtDate(x.sentAt ?? x.createdAt, true)))))))) : null,
-    await siteBuildPanel(p, canEdit));
+        h('td', { class: 'nowrap' }, fmtDate(x.sentAt ?? x.createdAt, true)))))))) : null);
 }
 
 // ───────────── website rebuilds ─────────────
@@ -3318,7 +3317,7 @@ const BUILD_EVENT_LABELS = {
 };
 
 async function siteBuildPanel(p, canEdit) {
-  const panel = h('section', { class: 'panel', id: 'section-rebuild' });
+  const panel = h('section', { class: 'panel' });
   const draw = (b) => {
     let service = b.service;
     const values = {}; // field key → value typed in this session
@@ -3909,6 +3908,7 @@ async function tabSettings(p, canEdit, reload) {
   const [feedSection, deleteSection] = await feedAndDelete(p);
   const parts = [
     ['podping', 'Podping', await tabPodping(p, canEdit, reload)],
+    ['rebuild', 'Website rebuild', await siteBuildPanel(p, canEdit)],
     ['auphonic', 'Auphonic', await auphonicShowPanel(p, canEdit)],
     ['podchapters', 'AI chapters', await podchaptersShowPanel(p, canEdit)],
     ['prefixes', 'Stats prefixes', await tabPrefixes(p, canEdit, reload)],
