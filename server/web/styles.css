@@ -280,6 +280,19 @@ main { padding: var(--s6) var(--s6) var(--s7); min-width: 0; }
 .tabs a:hover { color: var(--ink); }
 .tabs a[aria-current=page] { color: var(--ink); border-bottom-color: var(--fader); }
 
+/* Episode editor tabs (buttons, same look as the show tabs) */
+.ep-tabs { flex-wrap: wrap; overflow-x: visible; }
+.ep-tabs button {
+  appearance: none; background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px;
+  padding: 10px 12px; font: inherit; font-weight: 600; font-size: var(--t-sm); color: var(--ink-2); white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.ep-tabs button:hover { color: var(--ink); }
+.ep-tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--fader); }
+.ep-tabs button:focus-visible { outline: 2px solid var(--fader); outline-offset: -2px; border-radius: 4px; }
+.ep-tabs .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fader); display: inline-block; }
+.tabpanel[hidden] { display: none; }
+
 /* ───────── Panels, lists, tables ───────── */
 
 .panel { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r-md); padding: var(--s5); margin-bottom: var(--s5); }

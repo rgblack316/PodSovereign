@@ -2219,6 +2219,9 @@ const TRANSCRIPT_TYPES = [
   ['application/json', 'JSON'], ['text/plain', 'Plain text'],
 ];
 
+let epTab = 'details';
+let epTabFor = null;
+
 async function viewEpisode(p, canEdit, episodeId) {
   const flash = state.flash;
   state.flash = null;
@@ -2674,6 +2677,45 @@ async function viewEpisode(p, canEdit, episodeId) {
     return b;
   };
 
+  // ── Tabs ──
+  const EP_TABS = [
+    ['details', 'Audio and details', () => !!ep.enclosure || !!ep.title],
+    ['people', 'People', () => (ep.people?.length ?? 0) > 0],
+    ['locations', 'Locations', () => (ep.locations?.length ?? 0) > 0],
+    ['value', 'Value and support', () => (ep.value?.length ?? 0) + (ep.funding?.length ?? 0) > 0],
+    ['chapters', 'Transcripts and chapters', () => (ep.transcripts?.length ?? 0) > 0 || !!ep.chapters],
+    ['more', 'More', () => !!(ep.otherTags || ep.license || ep.txt?.length || ep.itunesTitle || ep.block)],
+  ];
+  // Stay on the same tab when this page redraws after a save; start on the first tab for another episode.
+  if (epTabFor !== episodeId && !(epTabFor === 'new' && !isNew)) epTab = 'details';
+  epTabFor = episodeId;
+  const tabButtons = new Map();
+  const showTab = (id, focus) => {
+    if (!EP_TABS.some(([t]) => t === id)) id = 'details';
+    epTab = id;
+    for (const [t] of EP_TABS) {
+      const on = t === id;
+      tabButtons.get(t).setAttribute('aria-selected', on ? 'true' : 'false');
+      tabButtons.get(t).tabIndex = on ? 0 : -1;
+      const panel = form.querySelector(`#ep-tab-${t}`);
+      if (panel) panel.hidden = !on;
+    }
+    if (focus) tabButtons.get(id).focus();
+  };
+  const tabBar = h('div', { class: 'tabs ep-tabs', role: 'tablist', 'aria-label': 'Episode sections',
+    onkeydown: (ev) => {
+      const i = EP_TABS.findIndex(([t]) => t === epTab);
+      const to = ev.key === 'ArrowRight' ? i + 1 : ev.key === 'ArrowLeft' ? i - 1 : ev.key === 'Home' ? 0 : ev.key === 'End' ? EP_TABS.length - 1 : null;
+      if (to === null) return;
+      ev.preventDefault();
+      showTab(EP_TABS[(to + EP_TABS.length) % EP_TABS.length][0], true);
+    } },
+    EP_TABS.map(([id, label, has]) => {
+      const b = h('button', { type: 'button', role: 'tab', id: `ep-t-${id}`, 'aria-controls': `ep-tab-${id}`, onclick: () => showTab(id) },
+        label, has() ? h('span', { class: 'tab-dot', title: 'Has content' }) : null);
+      tabButtons.set(id, b);
+      return b;
+    }));
   const form = h('form', {
     class: 'editor',
     novalidate: true,
@@ -2720,6 +2762,7 @@ async function viewEpisode(p, canEdit, episodeId) {
           go(`#/show/${p.id}/episodes/${e.id}`);
         } catch (e) {
           showError(err, e);
+          if (/title/i.test(e.message ?? '')) showTab('details');
           err.scrollIntoView({ block: 'nearest' });
         }
       });
@@ -2727,6 +2770,8 @@ async function viewEpisode(p, canEdit, episodeId) {
   },
   h('fieldset', { class: 'plain', disabled: !canEdit },
     h('div', { class: 'editor-main' },
+      tabBar,
+      h('div', { class: 'tabpanel', id: 'ep-tab-details', role: 'tabpanel', 'aria-labelledby': 'ep-t-details' },
       h('section', { class: 'panel' }, h('h2', null, 'Audio'), audioSlot,
         h('div', { class: 'row', style: 'margin-top:16px' }, field('Length', duration, 'Filled in from the file. hh:mm:ss'))),
       h('section', { class: 'panel' }, h('h2', null, 'Details'),
@@ -2734,21 +2779,25 @@ async function viewEpisode(p, canEdit, episodeId) {
         field('Description', desc, 'Show notes. Basic HTML works: <p>, <a href>, <b>, <i>, <ul>, <li>.'),
         h('div', { class: 'row' }, field('Season', season), field('Episode number', number), field('Type', etype), field('Content', explicit)),
         h('div', { class: 'field' }, h('label', null, 'Episode art'), artSlot),
-        field('Episode web page', link, 'Optional. A page about this episode on your website.')),
-      h('section', { class: 'panel' }, h('h2', null, 'People'), peopleSlot),
+        field('Episode web page', link, 'Optional. A page about this episode on your website.'))),
+      h('div', { class: 'tabpanel', id: 'ep-tab-people', role: 'tabpanel', 'aria-labelledby': 'ep-t-people', hidden: true },
+      h('section', { class: 'panel' }, h('h2', null, 'People'), peopleSlot)),
+      h('div', { class: 'tabpanel', id: 'ep-tab-locations', role: 'tabpanel', 'aria-labelledby': 'ep-t-locations', hidden: true },
       h('section', { class: 'panel' }, h('h2', null, 'Locations'),
         h('p', { class: 'muted' }, 'Places this episode is about, or where it was recorded. Apps can show them on a map.'),
-        locEditor),
+        locEditor)),
+      h('div', { class: 'tabpanel', id: 'ep-tab-value', role: 'tabpanel', 'aria-labelledby': 'ep-t-value', hidden: true },
       h('section', { class: 'panel' }, h('h2', null, 'Value for value'), valueSlot),
       h('section', { class: 'panel' }, h('h2', null, 'Support links'),
         h('p', { class: 'muted' }, 'Links just for this episode, such as a guest’s book or a cause you mention.'),
-        fEditor.el),
+        fEditor.el)),
+      h('div', { class: 'tabpanel', id: 'ep-tab-chapters', role: 'tabpanel', 'aria-labelledby': 'ep-t-chapters', hidden: true },
       h('section', { class: 'panel' }, h('h2', null, 'Transcripts and chapters'),
         h('h3', { class: 'sub' }, 'Transcripts'), tList, tUp.el, h('div', { class: 'actions', style: 'margin-top:8px' }, tUp.button),
-        h('h3', { class: 'sub' }, 'Chapters'), chEd.el),
-      h('section', { class: 'panel' }, h('details', { open: ep.otherTags || ep.license || ep.txt?.length ? true : null },
-        h('summary', null, 'More tags and options'),
-        h('div', { style: 'margin-top:16px' },
+        h('h3', { class: 'sub' }, 'Chapters'), chEd.el)),
+      h('div', { class: 'tabpanel', id: 'ep-tab-more', role: 'tabpanel', 'aria-labelledby': 'ep-t-more', hidden: true },
+      h('section', { class: 'panel' }, h('h2', null, 'More tags and options'),
+        h('div', null,
           field('Title for Apple Podcasts', itunesTitle, 'Only if it should differ from the title, e.g. without the episode number.'),
           lic.el,
           h('div', { class: 'field' }, h('label', null, 'Text records'), txtEd.el),
@@ -2783,6 +2832,8 @@ async function viewEpisode(p, canEdit, episodeId) {
             }
           },
         }, 'Delete episode') : null))));
+
+  showTab(epTab);
 
   const op3Slot = h('div');
   if (!isNew && p.op3 && ep.guid) {
