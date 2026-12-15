@@ -76,18 +76,18 @@ test('imported live items are listed with their fields', async () => {
 
 test('validation', async () => {
   const base = { title: 'Show', start: '2026-11-08T19:00:00-05:00', streamUrl: 'https://s.example/live' };
-  await assert.rejects(createLiveItem(db, podcastId, { ...base, title: ' ' }), /Title is required/);
-  await assert.rejects(createLiveItem(db, podcastId, { ...base, start: 'next tuesday' }), /Start must be a date/);
-  await assert.rejects(createLiveItem(db, podcastId, { ...base, streamUrl: undefined }), /Stream URL is required/);
-  await assert.rejects(createLiveItem(db, podcastId, { ...base, streamUrl: 'ftp://x/y' }), /http\(s\) URL/);
-  await assert.rejects(createLiveItem(db, podcastId, { ...base, end: '2026-11-08T18:00:00-05:00' }), /End must be after start/);
-  await assert.rejects(createLiveItem(db, podcastId, { ...base, streamType: 'not a type' }), /MIME type/);
+  await assert.rejects(createLiveItem(db, config, podcastId, { ...base, title: ' ' }), /Title is required/);
+  await assert.rejects(createLiveItem(db, config, podcastId, { ...base, start: 'next tuesday' }), /Start must be a date/);
+  await assert.rejects(createLiveItem(db, config, podcastId, { ...base, streamUrl: undefined }), /Stream URL is required/);
+  await assert.rejects(createLiveItem(db, config, podcastId, { ...base, streamUrl: 'ftp://x/y' }), /http\(s\) URL/);
+  await assert.rejects(createLiveItem(db, config, podcastId, { ...base, end: '2026-11-08T18:00:00-05:00' }), /End must be after start/);
+  await assert.rejects(createLiveItem(db, config, podcastId, { ...base, streamType: 'not a type' }), /MIME type/);
 });
 
 let newId: string;
 
 test('a new live item appears in the feed as pending', async () => {
-  const li = await createLiveItem(db, podcastId, {
+  const li = await createLiveItem(db, config, podcastId, {
     title: 'Election Night Live',
     description: '<p>Results as they come in</p>',
     start: '2026-11-03T20:00:00-05:00',
@@ -98,7 +98,10 @@ test('a new live item appears in the feed as pending', async () => {
   newId = li.id;
   assert.equal(li.status, 'pending');
   assert.match(li.guid, /^[0-9a-f-]{36}$/);
-  assert.deepEqual(await queued(), [], 'creating a pending item sends no ping');
+  assert.deepEqual(await queued(), ['scheduled'], 'scheduling a show tells the hub');
+  await sendDuePings(db, config);
+  assert.equal(pings.at(-1)!.podping, '1');
+  assert.deepEqual(await queued(), []);
 
   const xml = await feedXml();
   assert.ok(xml.includes('<podcast:liveItem status="pending" start="2026-11-03T20:00:00-05:00" end="2026-11-03T23:00:00-05:00">'));
@@ -124,7 +127,7 @@ test('going live updates the feed and notifies the hub (logged as "live")', asyn
 });
 
 test('going live early moves the start time to now', async () => {
-  const early = await createLiveItem(db, podcastId, { title: 'Early', start: '2030-01-01T00:00:00Z', streamUrl: 'https://s/x' });
+  const early = await createLiveItem(db, config, podcastId, { title: 'Early', start: '2030-01-01T00:00:00Z', streamUrl: 'https://s/x' });
   const now = new Date('2029-12-31T23:50:00Z');
   const li = await setLiveStatus(db, config, podcastId, early.id, 'live', now);
   assert.equal(li.start, now.toISOString());
@@ -149,12 +152,12 @@ test('ending notifies the hub (logged as "liveEnd") and stamps the real end time
 test('rejects unknown statuses and unknown ids', async () => {
   await assert.rejects(setLiveStatus(db, config, podcastId, newId, 'broadcasting'), /pending, live or ended/);
   await assert.rejects(setLiveStatus(db, config, podcastId, '00000000-0000-0000-0000-000000000000', 'live'), /not found/);
-  await assert.rejects(updateLiveItem(db, podcastId, 'nope', { title: 'x' }), /not found/);
+  await assert.rejects(updateLiveItem(db, config, podcastId, 'nope', { title: 'x' }), /not found/);
 });
 
 test('editing an imported live item keeps tags we do not manage', async () => {
   const [imported] = (await listLiveItems(db, podcastId)).filter((l) => l.guid === 'live-2026-11-01');
-  const li = await updateLiveItem(db, podcastId, imported!.id, { title: 'Live Q&A — rescheduled', start: '2026-11-02T19:00:00-04:00', end: '2026-11-02T20:00:00-04:00' });
+  const li = await updateLiveItem(db, config, podcastId, imported!.id, { title: 'Live Q&A — rescheduled', start: '2026-11-02T19:00:00-04:00', end: '2026-11-02T20:00:00-04:00' });
   assert.equal(li.title, 'Live Q&A — rescheduled');
   assert.equal(li.guid, 'live-2026-11-01', 'guid never changes');
   assert.deepEqual(li.otherTags, ['podcast:chat']);
@@ -171,7 +174,7 @@ test('the feed round-trips: re-importing what we serve gives the same live items
 });
 
 test('removing a live item that is live counts as the show ending', async () => {
-  const li = await createLiveItem(db, podcastId, { title: 'Pop-up', start: '2026-11-05T12:00:00Z', streamUrl: 'https://s/p' });
+  const li = await createLiveItem(db, config, podcastId, { title: 'Pop-up', start: '2026-11-05T12:00:00Z', streamUrl: 'https://s/p' });
   await setLiveStatus(db, config, podcastId, li.id, 'live', new Date('2026-11-05T12:00:00Z'));
   await db.query(`DELETE FROM podping_queue WHERE status = 'pending'`);
   await deleteLiveItem(db, config, podcastId, li.id);
@@ -182,8 +185,33 @@ test('removing a live item that is live counts as the show ending', async () => 
 test('with the show switch off, status changes still update the feed but send no pings', async () => {
   await db.query(`DELETE FROM podping_queue WHERE status = 'pending'`);
   await setShowPodping(db, config, podcastId, false);
-  const li = await createLiveItem(db, podcastId, { title: 'Quiet', start: '2026-11-06T12:00:00Z', streamUrl: 'https://s/q' });
+  const li = await createLiveItem(db, config, podcastId, { title: 'Quiet', start: '2026-11-06T12:00:00Z', streamUrl: 'https://s/q' });
   await setLiveStatus(db, config, podcastId, li.id, 'live', new Date('2026-11-06T12:00:00Z'));
   assert.deepEqual(await queued(), []);
   assert.ok((await feedXml()).includes('<title>Quiet</title>'));
+});
+
+test('scheduling, rescheduling and cancelling a live show each notify the hub', async () => {
+  await db.query(`DELETE FROM podping_queue WHERE status = 'pending'`);
+  await setShowPodping(db, config, podcastId, true);
+  await db.query(`DELETE FROM podping_queue WHERE status = 'pending'`);
+  const li = await createLiveItem(db, config, podcastId, { title: 'Friday Special', start: '2026-12-18T19:00:00Z', streamUrl: 'https://s/f' });
+  assert.deepEqual(await queued(), ['scheduled']);
+  await sendDuePings(db, config);
+  const sent = pings.length;
+
+  await updateLiveItem(db, config, podcastId, li.id, { start: '2026-12-18T20:00:00Z' });
+  assert.deepEqual(await queued(), ['scheduled'], 'a new start time is announced');
+  await sendDuePings(db, config);
+  assert.equal(pings.length, sent + 1);
+
+  await setLiveStatus(db, config, podcastId, li.id, 'ended', new Date('2026-12-18T21:00:00Z'));
+  assert.deepEqual(await queued(), [], 'ending a show that never went live sends nothing');
+  await setLiveStatus(db, config, podcastId, li.id, 'pending');
+  assert.deepEqual(await queued(), ['scheduled'], 'putting an ended show back on the schedule');
+  await sendDuePings(db, config);
+
+  await deleteLiveItem(db, config, podcastId, li.id);
+  assert.deepEqual(await queued(), ['update'], 'cancelling a scheduled show');
+  await db.query(`DELETE FROM podping_queue WHERE status = 'pending'`);
 });
