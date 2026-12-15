@@ -681,7 +681,14 @@ async function viewShow(id, tab, sub) {
   const views = { overview: tabOverview, episodes: tabEpisodes, details: tabDetails, settings: tabSettings, op3: tabOp3 };
   if (tab === 'episodes' && sub) body.append(await viewEpisode(p, canEdit, sub));
   else body.append(await (Object.hasOwn(views, tab) ? views[tab] : tabOverview)(p, canEdit, reload));
-  if (jumpTo) requestAnimationFrame(() => document.getElementById(`section-${jumpTo}`)?.scrollIntoView({ block: 'start' }));
+  if (jumpTo) {
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`section-${jumpTo}`);
+      const panel = el?.closest('.tabpanel');
+      if (panel?.hidden) document.getElementById(panel.getAttribute('aria-labelledby'))?.click();
+      el?.scrollIntoView({ block: 'start' });
+    });
+  }
 
   return h('div', { class: 'page' },
     h('header', { class: 'strip' },
@@ -3771,8 +3778,8 @@ async function feedAndDelete(p) {
       }
     },
   }, 'Delete this show');
-  return h('div', null,
-    h('section', { class: 'panel', id: 'section-feed' },
+  return [
+    h('section', { class: 'panel' },
       h('h2', null, 'Feed and show facts'),
       h('p', { class: 'muted' }, 'The feed address can’t be changed once a show is listed, because podcast apps and directories keep it.'),
       h('dl', { class: 'facts' },
@@ -3784,12 +3791,13 @@ async function feedAndDelete(p) {
         p.importedAt ? [h('dt', null, 'Imported'), h('dd', null, fmtDate(p.importedAt, true))] : null,
         p.sourceFeedUrl ? [h('dt', null, 'Old feed redirect'), h('dd', null, redirectFact(p))] : null,
         h('dt', null, 'Your access'), h('dd', null, { owner: 'Owner', editor: 'Editor', viewer: 'Viewer (read only)' }[p.role]))),
-    p.role !== 'owner' ? null : h('section', { class: 'panel', id: 'section-delete' },
+    p.role !== 'owner' ? null : h('section', { class: 'panel' },
       h('h2', null, 'Delete this show'),
       h('p', { class: 'muted' }, 'Removes the feed, every episode and all copied media from this server. Subscribers following this feed will stop getting episodes. This can’t be undone.'),
       field(`Type ${p.slug} to confirm`, confirmInput),
       err,
-      h('div', { class: 'actions' }, del)));
+      h('div', { class: 'actions' }, del)),
+  ];
 }
 
 /** Settings: Podping, stats prefixes, the team, feed facts and (owners) deleting the show. */
@@ -3893,25 +3901,56 @@ async function podchaptersShowPanel(p, canEdit) {
   return panel;
 }
 
+// The tab open on a show's Settings page; kept when the page redraws, reset for another show.
+let settingsTab = 'podping';
+let settingsTabFor = null;
+
 async function tabSettings(p, canEdit, reload) {
+  const [feedSection, deleteSection] = await feedAndDelete(p);
   const parts = [
     ['podping', 'Podping', await tabPodping(p, canEdit, reload)],
     ['auphonic', 'Auphonic', await auphonicShowPanel(p, canEdit)],
     ['podchapters', 'AI chapters', await podchaptersShowPanel(p, canEdit)],
     ['prefixes', 'Stats prefixes', await tabPrefixes(p, canEdit, reload)],
     ['team', 'Team', await tabTeam(p, canEdit, reload)],
-    ['feed', 'Feed', null],
-  ];
-  const rest = await feedAndDelete(p);
-  if (p.role === 'owner') parts.push(['delete', 'Delete show', null]);
-  return h('div', null,
-    h('nav', { class: 'jump', 'aria-label': 'Settings sections' }, parts.map(([k, label]) => h('button', {
-      type: 'button',
-      class: 'quiet',
-      onclick: () => document.getElementById(`section-${k}`)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }),
-    }, label))),
-    parts.filter(([, , el]) => el).map(([k, , el]) => h('div', { id: `section-${k}`, class: 'settings-section' }, el)),
-    rest);
+    ['feed', 'Feed', feedSection],
+    ['delete', 'Delete show', deleteSection],
+  ].filter(([, , el]) => el);
+  if (settingsTabFor !== p.id) settingsTab = parts[0][0];
+  settingsTabFor = p.id;
+  const buttons = new Map();
+  const panels = new Map();
+  const showTab = (id, focus) => {
+    if (!panels.has(id)) id = parts[0][0];
+    settingsTab = id;
+    for (const [k] of parts) {
+      const on = k === id;
+      buttons.get(k).setAttribute('aria-selected', on ? 'true' : 'false');
+      buttons.get(k).tabIndex = on ? 0 : -1;
+      panels.get(k).hidden = !on;
+    }
+    if (focus) buttons.get(id).focus();
+  };
+  const bar = h('div', { class: 'tabs ep-tabs', role: 'tablist', 'aria-label': 'Settings sections',
+    onkeydown: (ev) => {
+      const i = parts.findIndex(([k]) => k === settingsTab);
+      const to = ev.key === 'ArrowRight' ? i + 1 : ev.key === 'ArrowLeft' ? i - 1 : ev.key === 'Home' ? 0 : ev.key === 'End' ? parts.length - 1 : null;
+      if (to === null) return;
+      ev.preventDefault();
+      showTab(parts[(to + parts.length) % parts.length][0], true);
+    } },
+  parts.map(([k, label]) => {
+    const b = h('button', { type: 'button', role: 'tab', id: `st-t-${k}`, 'aria-controls': `section-${k}`, onclick: () => showTab(k) }, label);
+    buttons.set(k, b);
+    return b;
+  }));
+  const body = h('div', null, bar, parts.map(([k, , el]) => {
+    const panel = h('div', { id: `section-${k}`, class: 'tabpanel settings-section', role: 'tabpanel', 'aria-labelledby': `st-t-${k}`, hidden: true }, el);
+    panels.set(k, panel);
+    return panel;
+  }));
+  showTab(settingsTab);
+  return body;
 }
 
 // ───────────── account & people ─────────────
