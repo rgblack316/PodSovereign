@@ -12,6 +12,8 @@ export interface BuildOptions {
   prefixChain?: string[];
   /** Also prefix podcast:alternateEnclosure http(s) sources. Default false. */
   prefixAlternateEnclosures?: boolean;
+  /** Give episodes with no people of their own the show's people. Default false (a plain echo of the model). */
+  inheritShowPeople?: boolean;
   generator?: string;
   /** Add <podcast:podping usesPodping="true"/> — this server announces changes via Podping. */
   usesPodping?: boolean;
@@ -81,11 +83,12 @@ export function buildFeed(feed: Feed, opts: BuildOptions = {}): string {
   for (const n of c.extra) lines.push(serializeNode(n, I2));
 
   // Items
+  const showPeople = opts.inheritShowPeople ? c.extra.filter((n) => n.name === 'podcast:person') : [];
   const publishedOnly = opts.publishedOnly ?? true;
   for (const item of feed.items) {
     if (publishedOnly && !isPublic(item, now)) continue;
     lines.push(`${I2}<item>`);
-    buildItem(item, chain, opts, lines);
+    buildItem(item, chain, opts, lines, showPeople);
     lines.push(`${I2}</item>`);
   }
 
@@ -114,7 +117,7 @@ function isPublic(item: Item, now: Date): boolean {
   return true;
 }
 
-function buildItem(item: Item, chain: string[], opts: BuildOptions, lines: string[]): void {
+function buildItem(item: Item, chain: string[], opts: BuildOptions, lines: string[], showPeople: XmlNode[]): void {
   const push = (s: string) => s && lines.push(I3 + s);
   push(el('title', item.title));
   push(el('description', item.description, {}, true));
@@ -146,6 +149,11 @@ function buildItem(item: Item, chain: string[], opts: BuildOptions, lines: strin
   for (const n of item.extra) {
     const node = opts.prefixAlternateEnclosures && chain.length ? prefixAltEnclosure(n, chain) : n;
     lines.push(serializeNode(node, I3));
+  }
+  // An episode with no people of its own carries the show's, so apps that
+  // only read item-level people still see the hosts. Its own list wins.
+  if (!item.extra.some((n) => n.name === 'podcast:person')) {
+    for (const n of showPeople) lines.push(serializeNode(n, I3));
   }
 }
 

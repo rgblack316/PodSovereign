@@ -75,7 +75,7 @@ async function main() {
     return { serviceKey: serviceKey!, paramValue, enabled: true, position: i };
   });
   const out = arg('--out') ?? 'rebuilt.xml';
-  await writeFile(out, buildFeed(feed, { prefixChain: buildPrefixChain(settings) }));
+  await writeFile(out, buildFeed(feed, { prefixChain: buildPrefixChain(settings), inheritShowPeople: true }));
   console.log(`\nRebuilt feed written to ${out}`);
 }
 

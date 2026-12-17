@@ -393,10 +393,13 @@ describe('episodes', () => {
     r = await alice.patch(`/api/podcasts/${show}/episodes/${episode}`, { people: [{ name: 'X', href: 'javascript:alert(1)' }] });
     assert.equal(r.status, 400);
 
-    // Back to the show's people: the episode lists none.
+    // Back to the show's people: the episode lists none of its own, and the feed gives it the show's.
     r = await alice.patch(`/api/podcasts/${show}/episodes/${episode}`, { people: [] });
     assert.deepEqual(r.json.episode.people, []);
-    assert.doesNotMatch((await feed()).slice((await feed()).indexOf('<item>')), /podcast:person/);
+    const back = (await feed()).slice((await feed()).indexOf('<item>'));
+    assert.match(back, />Alice Green<\/podcast:person>/);
+    assert.match(back, />Sam Reed<\/podcast:person>/);
+    assert.doesNotMatch(back, /Dr\. Ann Lee/);
     // The photo is still used by the show, so it's kept.
     assert.ok(existsSync(diskPath(photo.url)));
   });

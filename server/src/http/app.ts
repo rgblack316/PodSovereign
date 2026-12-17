@@ -1106,6 +1106,7 @@ export function createApp(deps: AppDeps) {
         prefixChain: chain,
         prefixAlternateEnclosures: prefixCfg.prefixAlternateEnclosures,
         usesPodping: (p as unknown as { podping_enabled: boolean }).podping_enabled,
+        inheritShowPeople: true,
       });
       etag = `"${createHash('sha256').update(xml).digest('base64url').slice(0, 27)}"`;
       // Scheduled episodes appear on time because the cache is only kept until the next one is due.
