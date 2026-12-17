@@ -2556,7 +2556,7 @@ async function viewEpisode(p, canEdit, episodeId) {
         peopleRadio(true, 'People for this episode', 'Add guests and anyone else on this episode')),
       ownPeople
         ? h('div', { style: 'margin-top:16px' },
-          h('p', { class: 'hint' }, 'Apps show this list instead of the show’s people for this episode, so keep your hosts in it.'),
+          h('p', { class: 'hint' }, 'Leave this empty and the feed uses the show’s people for this episode. Add anyone here and this list replaces the show’s, so keep your hosts in it.'),
           noHost,
           pEditor.el,
           showInfo.show.people.length ? h('button', { type: 'button', class: 'quiet', style: 'margin-top:4px', onclick: copyShow }, 'Copy in the show’s people') : null)

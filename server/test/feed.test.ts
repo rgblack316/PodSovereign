@@ -301,3 +301,17 @@ test('chapter image helpers', () => {
   assert.equal(doc.chapters[0]!.img, 'https://a.com/1.jpg', 'original not mutated');
   assert.deepEqual(chapterImageUrls({ nope: true }), []);
 });
+
+test('episodes without their own people carry the show’s; their own list wins', () => {
+  const { feed } = parseFeed(FIXTURE);
+  const person = (name: string): XmlNode => ({ name: 'podcast:person', attrs: { role: 'host' }, children: [], text: name, cdata: false });
+  feed.channel.extra = feed.channel.extra.filter((n) => n.name !== 'podcast:person').concat(person('Show Host'));
+  for (const it of feed.items) it.extra = it.extra.filter((n) => n.name !== 'podcast:person');
+  feed.items[1]!.extra.push(person('Guest Only'));
+  const xml = buildFeed(feed, { now: NOW, inheritShowPeople: true });
+  const items = xml.split('<item>').slice(1);
+  assert.ok(items[0]!.includes('>Show Host</podcast:person>'), 'inherits the show’s people');
+  assert.ok(items[1]!.includes('>Guest Only</podcast:person>'));
+  assert.ok(!items[1]!.includes('Show Host'), 'own list replaces the show’s');
+  assert.equal(xml.split('>Show Host</podcast:person>').length - 1, items.length - 1 + 1, 'channel plus each inheriting item');
+});
