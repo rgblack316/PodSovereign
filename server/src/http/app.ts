@@ -540,7 +540,7 @@ export function createApp(deps: AppDeps) {
         error = (e as Error).message;
       }
     }
-    sendJson(ctx.res, 200, { configured: !!config.auphonicKey, settings, presets, error, local: { available: (await ffmpegStatus()).ok } });
+    sendJson(ctx.res, 200, { configured: !!config.auphonicKey, settings, presets, error, local: await ffmpegStatus().then((f) => ({ available: f.ok, aiNoise: f.aiNoise })) });
   });
 
   router.put('/api/podcasts/:id/auphonic', async (ctx) => {

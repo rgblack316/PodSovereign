@@ -125,7 +125,7 @@ export async function saveShowSettings(db: Db, config: Config, podcastId: string
   const cur = await showSettings(db, podcastId);
   if (input.provider !== undefined && input.provider !== 'auphonic' && input.provider !== 'local') throw new AuphonicError('Processing runs on “auphonic” or “local”');
   const provider: Provider = (input.provider as Provider | undefined) ?? cur.provider;
-  if (input.localPreset !== undefined && input.localPreset !== 'loudness' && input.localPreset !== 'voice' && input.localPreset !== 'custom') throw new AuphonicError('Choose Loudness only, Voice clean or Custom');
+  if (input.localPreset !== undefined && !['loudness', 'voice', 'studio', 'custom'].includes(input.localPreset as string)) throw new AuphonicError('Choose Loudness only, Voice clean, Studio voice or Custom');
   const localPreset: AudioPreset = (input.localPreset as AudioPreset | undefined) ?? cur.localPreset;
   let localOptions = cur.localOptions;
   try {

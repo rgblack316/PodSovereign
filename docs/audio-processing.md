@@ -10,7 +10,18 @@ Turn it on per show: **Settings → Audio processing → Process new uploads →
 |---|---|
 | Loudness only | Sets the volume to the podcast standard: -16 LUFS for stereo, -19 LUFS for mono, true peak -1 dB. |
 | Voice clean | A rumble filter (80 Hz), noise reduction (light), a de-esser, a gentle compressor, then the loudness step. |
-| Custom | Your own loudness target (-30 to -10 LUFS, or "auto"), noise reduction (off, light, strong), leveling (off, gentle, strong), rumble filter, de-esser. |
+| Studio voice | Like Voice clean, but noise is removed by an AI model (RNNoise) and levels follow each speaker (adaptive leveling). Best for room noise, hiss, fans and shows where one voice is quieter than another. |
+| Custom | Your own loudness target (-30 to -10 LUFS, or "auto"), noise reduction (off, light, strong, AI), leveling (off, gentle, strong, adaptive), rumble filter, de-esser. |
+
+### The two Studio voice steps
+
+- **AI noise reduction keeps speech and treats music as noise.** Intros, outros and music beds are reduced, and a file that is only a tone or music can come out silent (the job then fails with a message suggesting Voice clean). Use Voice clean for shows with music, or process the speech before adding music.
+- **AI noise reduction** uses the RNNoise "beguiling-drafter" model (voice against recording noise) through ffmpeg's `arnndn` filter. The model file ships with the app (`server/src/audio/models/`, see its NOTICE). Light and Strong use an FFT filter and are gentler on odd sounds but remove less.
+- **Adaptive leveling** is a quick leveler that ignores anything below about -50 dB (so pauses aren't lifted), a mild gate that tucks pauses down by up to 12 dB, then a light compressor. The older Gentle and Strong levelers lift whatever is quiet, hiss included.
+
+On a generated test recording (a loud and a quiet speaker over hiss and hum), measured on the finished MP3: the loud-to-quiet gap went from 13 dB to 4 dB with Studio voice (12 dB with Voice clean), and the quiet speaker sat about 44 dB above the noise between words, against 12 dB with Voice clean. The test uses synthetic speech, so listen to your own episode before relying on it: try Studio voice on one episode and use Reprocess to compare.
+
+Not included: silence trimming (it moves chapter and transcript times) and multitrack ducking (the app doesn't take multitrack uploads).
 
 Loudness is normalised in two passes (EBU R128): the first measures, the second applies a linear gain so dynamics aren't squashed. Mono output is leveled to -19 LUFS and stereo to -16 ("auto"), measured after the mono or stereo conversion.
 
