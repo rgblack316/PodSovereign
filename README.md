@@ -34,6 +34,7 @@ Clone it and run your own: the site's name, logo, favicon and web address are al
 - Website rebuilds: when a show's feed changes (new episode, edit, removal, a scheduled episode going live), call its site's build hook: Cloudflare Pages, Netlify, Vercel, Render, GitHub Actions or a custom webhook. Several quick changes make one rebuild; failures are retried. Set it up under the show's Settings → Website rebuild.
 
 **Running it**
+- Audio processing needs more than the basics: 4 vCPUs and 8 GB RAM is comfortable for cleaning and leveling (2 vCPUs and 4 GB works, with slower jobs). ffmpeg is in the Docker image; Site settings → Audio processing shows whether it is found
 - Show teams: owner, editors and viewers; hand ownership over
 - Admin panel: site name, logo, favicon, web and media address (links rewritten and old addresses redirected), sign-ups, email (Resend or SMTP), people and administrators
 - Media on this server or a storage provider: Cloudflare R2 is in production use; Backblaze B2, Amazon S3, Wasabi, DigitalOcean Spaces, Bunny and other S3-compatible services are available but untested (see [Reporting problems](#reporting-problems))
@@ -143,9 +144,10 @@ The first install builds the app image on your server, downloading Node.js and n
 ## More
 
 - [`server/README.md`](server/README.md): settings, the Cloudflare Tunnel guide, media storage providers, publishing, Podping, the API and how it all works
+- [`docs/audio-processing.md`](docs/audio-processing.md): audio processing on your own server: presets, outputs, artwork, Studio voice and its limits
 - [`docs/auphonic.md`](docs/auphonic.md): how Auphonic processing works and which episode fields are sent
 - [`docs/podchapters.md`](docs/podchapters.md): AI chapters on request with PodChapters or Google Gemini
-- [`ROADMAP.md`](ROADMAP.md): what's planned next
+- [`ROADMAP.md`](ROADMAP.md): what's planned next. Next up: transcripts made on your own server with whisper (tier 3), then edits that cut (silence and filler words), transcript-based extras, and multitrack
 
 ## Reporting problems
 

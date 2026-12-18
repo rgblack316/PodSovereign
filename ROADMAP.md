@@ -4,13 +4,25 @@ What's planned next, roughly in order. For what's already built, see the feature
 
 Found a bug or want to help? [Open an issue](https://github.com/rgblack316/podsovereign/issues) or send a pull request.
 
-## Audio and AI tools (to research before building)
+## Audio processing on your own server
 
-Optional helpers for publishing an episode, each using an outside service with its own API key (set in Site settings). Details, services and costs to be researched when it's time to build.
-- [ ] **Transcription:** transcribe uploaded episodes with OpenAI Whisper or another AI transcription service, saved as the episode's `podcast:transcript` (SRT/VTT)
-- [ ] **AI show notes, titles and chapters:** (Auphonic users can already have Auphonic write show notes and chapters; this item is for shows without it) suggest show notes, title ideas and chapter markers from the transcript, for the podcaster to review and edit before publishing (chapters saved as `podcast:chapters`)
-- [x] **PodChapters:** AI chapters made only on request from the episode's own transcript (Auphonic's, so no transcription cost), shown in the chapter editor to check before saving; per-show style, count, ad marking and links. See [docs/podchapters.md](docs/podchapters.md)
+Cleaning, leveling and transcribing audio on the server itself, so files never go to an outside service. Built in tiers; each tier ships on its own and depends only on the ones before it. Server size: 4 vCPUs and 8 GB RAM is comfortable for tiers 1 and 2; tier 3 wants more (see below). Details: [docs/audio-processing.md](docs/audio-processing.md).
+
+- [x] **Tier 1: ffmpeg chain.** Presets (Loudness only, Voice clean, Custom), two-pass loudness (-16 LUFS stereo, -19 mono), rumble filter, noise reduction, de-esser, compressor; constant-bitrate MP3 output (64 kbps mono, 128 kbps mono, 128 kbps stereo, 256 kbps stereo); the episode's artwork embedded as the MP3's cover; one job at a time; Reprocess from the kept original; the episode publishes when processing finishes
+- [x] **Tier 2: Studio voice.** AI noise removal (RNNoise) and adaptive leveling that follows each speaker without lifting the hiss between words. AI noise removal treats music as noise, so shows with music use Voice clean
+- [ ] **Tier 3: Transcripts.** whisper.cpp on the server makes SRT, VTT, JSON and TXT, attached as `podcast:transcript`; model and language choice; no outside transcription service. CPU-only, roughly 1 to 3 times real time, so an hour of audio can take 20 to 60 minutes; the medium model wants about 2 to 5 GB of RAM (8 vCPUs and 16 GB is the comfortable size)
+- [ ] **Tier 4: Edits that cut.** A shared time map so that when audio is cut, chapters, transcripts and soundbites move with it. Then silence trimming, and filler-word removal ("um", "uh") using word timestamps from tier 3 (optional, per show)
+- [ ] **Tier 5: Transcript extras.** AI chapters, show-note drafts and possibly speaker labels built from the show's own transcript (no Auphonic needed), for the podcaster to review before saving
+- [ ] **Tier 6: Multitrack.** Several files per episode, per-track cleanup, ducking and mixing. The largest change, since uploads are single-file today
+- [ ] **Polish between tiers:** Test on a sample (hear the settings on 30 seconds before running a whole episode), Revert to original, embed artwork in uploads that skip processing, refresh the cover when artwork changes
+
+## Outside audio and AI services
+
+Optional helpers that use an outside service with its own API key (set in Site settings).
 - [x] **Auphonic processing:** per show, send new uploads through the show's Auphonic preset with the episode's title, number, author, podcast name, owner, year, artwork and chapters (from the chapter editor, or let Auphonic create them), and optionally have Auphonic write the show notes; the 128 kbps stereo MP3 and transcripts (SRT, VTT, JSON, TXT) replace the upload, and the episode publishes when processing finishes. See [docs/auphonic.md](docs/auphonic.md)
+- [x] **PodChapters and Google Gemini:** AI chapters made only on request from the episode's own transcript, shown in the chapter editor to check before saving; per-show style, count, ad marking and links; choose the provider per show. See [docs/podchapters.md](docs/podchapters.md)
+- [ ] **More AI providers** for chapters (they will use the same per-show switch)
+- [ ] **Outside transcription** (for example OpenAI Whisper or another service) as an alternative to running whisper on your own server, for servers without the RAM or CPU for tier 3
 
 ## Media storage providers
 
@@ -29,6 +41,7 @@ Every tag already imports, round-trips and can be edited. Most have their own fo
 - [ ] `podcast:image`: artwork in several sizes, generated from the uploaded show and episode art (one artwork for now)
 - [ ] `podcast:chat`: manage the live chat link for live shows (imported chat tags are already kept)
 - [x] Chapter editor in the dashboard (JSON, Audacity labels or .txt import, chapters read from and written into MP3 ID3 tags)
+- [ ] Listed in the Podcasting 2.0 apps directory (the Podcast Index apps list): a pull request is in review, with a link to the source for each supported element
 
 ## Live shows
 
@@ -49,10 +62,16 @@ PodSovereign doesn't stream today. Live shows point at an outside stream (Icecas
 - [ ] Storage limits per account or per show (usage is shown already: Site settings → Storage used)
 
 ## Installs and updates
+- [ ] Put the app version in the dashboard's script and stylesheet addresses, so an update shows up at once instead of after the browser's or Cloudflare's cached copy expires (a hard refresh is needed today)
 - [ ] Commit a `package-lock.json` so every Docker build uses the same dependency versions
 - [ ] Publish a prebuilt app image on GitHub Container Registry, so installs and updates skip the local build (seconds instead of minutes)
 
 ## Recently completed
+- Audio processing on your own server, tiers 1 and 2: presets (Loudness only, Voice clean, Studio voice, Custom), AI noise removal with RNNoise, adaptive leveling, a choice of four constant-bitrate MP3 outputs, the artwork embedded as the cover, loudness reported before and after
+- The dashboard in tabs: episode editor, show details, show settings and site settings each have a tab per section (arrow keys, Home and End work; the page remembers the tab)
+- Episodes without their own people carry the show's people in the feed, so every episode lists the hosts; an episode that lists its own people keeps only those
+- Podping is sent when a live show is scheduled or rescheduled, as well as when it goes live and ends
+- Support for the Podcast Migration Code of Practice: imports refuse a feed that is locked, the feed's owner is emailed when an import starts, no ads or paid placements, no directory submission, and Podping stays off for imported shows until the old host's redirect is confirmed (see the README)
 - Processed files keep the upload's exact name (ru053.mp3, ru053.srt, …); new versions replace them in place and are cleared from Cloudflare's cache (Site settings → Cloudflare cache)
 - Auphonic processing per show: your preset plus the episode's details, 128 kbps stereo MP3, transcripts (SRT, VTT, JSON, TXT), chapters and show notes from Auphonic if wanted, publish when processing finishes, reprocess from the kept original
 - Chapter editor: JSON, Audacity labels or .txt import, chapters read from and written into MP3 ID3 tags, images and hidden markers
@@ -63,7 +82,7 @@ PodSovereign doesn't stream today. Live shows point at an outside stream (Icecas
 - Saved passwords and API keys encrypted in the database; the dashboard font is served from your own server (no Google Fonts)
 - Database backups from the admin panel: instant download, scheduled backups by email or to any storage provider, optional encryption
 - Forms for value, funding, podroll, update frequency, license and text records; people and locations
-- Show page tabs: Overview (hides 7 days after setup), Show details, Episodes (with live shows), Settings (Podping, stats prefixes, team)
+- Show page tabs: Overview (hides 7 days after setup), Show details, Episodes (with live shows), Settings, OP3 Stats
 - Episode list paging (10, 25, 50 or all)
 - Podping through the Podcast Index hub, no key needed
 - Show teams (owners, editors, viewers) and account deletion
