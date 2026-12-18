@@ -2367,7 +2367,7 @@ async function viewEpisode(p, canEdit, episodeId) {
       const stage = local ? (processing.status === 'starting' ? 'waiting its turn' : `${processing.stage ?? 'working'}${processing.progress ? ` ${processing.progress}%` : ''}`) : processing.stage;
       parts.push(h('p', { class: 'hint' },
         running ? h('span', { class: 'light warn' }, `Processing ${local ? 'on this server' : 'with Auphonic'}${stage ? ` (${stage})` : ''}…${processing.publishWhenDone ? ' It publishes when finished.' : ''}`)
-          : processing.status === 'done' ? h('span', { class: 'light on' }, `Processed ${local ? 'on this server' : 'with Auphonic'} ${fmtDate(processing.finishedAt, true)}.${loud}`)
+          : processing.status === 'done' ? h('span', { class: 'light on' }, `Processed ${local ? 'on this server' : 'with Auphonic'} ${fmtDate(processing.finishedAt, true)}.${loud}${local && processing.result?.cover ? ' Artwork added.' : ''}`)
             : h('span', { class: 'light bad' }, `${local ? 'Audio' : 'Auphonic'} processing didn’t finish: ${processing.error}`)));
     }
     const notes = processing?.status === 'done' && processing.shownotes && !processing.shownotesApplied ? processing.shownotes : null;
@@ -3870,6 +3870,12 @@ async function auphonicShowPanel(p, canEdit) {
       h('option', { value: 'custom' }, 'Custom'));
     lp.value = st.localPreset;
     const lo = st.localOptions;
+    const format = h('select', { disabled: !canEdit },
+      h('option', { value: '64-mono' }, '64 kbps mono (smallest, speech only)'),
+      h('option', { value: '128-mono' }, '128 kbps mono'),
+      h('option', { value: '128-stereo' }, '128 kbps stereo (standard)'),
+      h('option', { value: '256-stereo' }, '256 kbps stereo (music-heavy shows)'));
+    format.value = lo.format;
     const target = h('input', { type: 'text', inputmode: 'decimal', value: lo.loudness === 'auto' ? 'auto' : String(lo.loudness), disabled: !canEdit, style: 'max-width:120px' });
     const noise = h('select', { disabled: !canEdit }, h('option', { value: 'off' }, 'Off'), h('option', { value: 'light' }, 'Light'), h('option', { value: 'strong' }, 'Strong'));
     noise.value = lo.noise;
@@ -3884,14 +3890,14 @@ async function auphonicShowPanel(p, canEdit) {
     };
     const lpHint = h('p', { class: 'hint' });
     const customBox = h('div', { class: 'fields-grid', style: 'margin-top:8px' },
-      field('Loudness target', target, '“auto” is -16 LUFS for stereo and -19 for mono. Or type a number from -30 to -10.'),
+      field('Loudness target', target, '“auto” is -16 LUFS for stereo output and -19 for mono. Or type a number from -30 to -10.'),
       field('Noise reduction', noise),
       field('Leveling', leveling, 'Evens out loud and quiet parts.'),
       h('div', null, h('label', { class: 'check' }, rumble, 'Cut low rumble'), h('label', { class: 'check' }, deess, 'Soften harsh “s” sounds')));
     const localBox = h('div', null,
       a.local?.available ? null : h('p', { class: 'warn-note' }, 'ffmpeg isn’t installed on this server. Update PodSovereign (Site settings) to add it, then come back here.'),
-      h('div', { class: 'fields-grid' }, field('Preset', lp)), lpHint, customBox,
-      h('p', { class: 'hint' }, 'Your audio never leaves this server. Nothing is cut, so chapters and transcripts stay in time. The original upload is kept, and each episode has a Reprocess button. Jobs run one at a time, so a long episode can take a few minutes.'));
+      h('div', { class: 'fields-grid' }, field('Preset', lp), field('Output', format, 'Constant bitrate MP3. Mono halves the file size for single-voice shows.')), lpHint, customBox,
+      h('p', { class: 'hint' }, 'Your audio never leaves this server. The episode’s artwork (or the show’s) is embedded in the MP3 as its cover. Nothing is cut, so chapters and transcripts stay in time. The original upload is kept, and each episode has a Reprocess button. Jobs run one at a time, so a long episode can take a few minutes.'));
     // ── Auphonic
     const preset = h('select', { disabled: !canEdit }, h('option', { value: '' }, 'Choose a preset'), a.presets.map((x) => h('option', { value: x.uuid }, x.name)));
     if (st.preset && !a.presets.some((x) => x.uuid === st.preset)) preset.append(h('option', { value: st.preset }, st.presetName ?? st.preset));
@@ -3934,8 +3940,9 @@ async function auphonicShowPanel(p, canEdit) {
               const t = target.value.trim().toLowerCase();
               body.provider = 'local';
               body.localPreset = lp.value;
+              body.localOptions = { format: format.value };
               if (lp.value === 'custom') {
-                body.localOptions = { loudness: t === 'auto' || t === '' ? 'auto' : Number(t), noise: noise.value, leveling: leveling.value, rumble: rumble.checked, deess: deess.checked };
+                body.localOptions = { format: format.value, loudness: t === 'auto' || t === '' ? 'auto' : Number(t), noise: noise.value, leveling: leveling.value, rumble: rumble.checked, deess: deess.checked };
                 if (body.localOptions.loudness !== 'auto' && !Number.isFinite(body.localOptions.loudness)) throw new Error('The loudness target is “auto” or a number such as -16');
               }
             } else if (mode.value === 'auphonic') {

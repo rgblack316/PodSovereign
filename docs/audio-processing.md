@@ -12,7 +12,24 @@ Turn it on per show: **Settings → Audio processing → Process new uploads →
 | Voice clean | A rumble filter (80 Hz), noise reduction (light), a de-esser, a gentle compressor, then the loudness step. |
 | Custom | Your own loudness target (-30 to -10 LUFS, or "auto"), noise reduction (off, light, strong), leveling (off, gentle, strong), rumble filter, de-esser. |
 
-Loudness is normalised in two passes (EBU R128): the first measures, the second applies a linear gain so dynamics aren't squashed. The result is a 128 kbps stereo (96 kbps mono) MP3 at 44.1 kHz. Embedded tags are kept. Cover art embedded in the MP3 is not.
+Loudness is normalised in two passes (EBU R128): the first measures, the second applies a linear gain so dynamics aren't squashed. Mono output is leveled to -19 LUFS and stereo to -16 ("auto"), measured after the mono or stereo conversion.
+
+## Output
+
+Each show picks one constant-bitrate MP3 (44.1 kHz) for every preset:
+
+| Output | Good for |
+|---|---|
+| 64 kbps mono | Single-voice speech; smallest files |
+| 128 kbps mono | Speech with a little more headroom |
+| 128 kbps stereo | The standard (default) |
+| 256 kbps stereo | Shows with a lot of music |
+
+Embedded text tags are kept.
+
+## Artwork
+
+The episode's artwork (or the show's, when the episode has none) is embedded in the MP3 as its front cover, shrunk to at most 1400 px and stored as a JPEG. It is only used when the image is stored on this site. If the picture can't be read, the audio is still processed and the MP3 has no cover. Writing chapters into the MP3 later keeps the cover.
 
 ## How it works
 

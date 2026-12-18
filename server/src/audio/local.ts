@@ -10,8 +10,20 @@ export type AudioPreset = 'loudness' | 'voice' | 'custom';
 export type Level = 'off' | 'light' | 'strong';
 export type Leveling = 'off' | 'gentle' | 'strong';
 
+/** Constant-bitrate MP3 outputs. */
+export type OutputFormat = '64-mono' | '128-mono' | '128-stereo' | '256-stereo';
+export const FORMATS: Record<OutputFormat, { kbps: number; channels: 1 | 2; label: string }> = {
+  '64-mono': { kbps: 64, channels: 1, label: '64 kbps mono' },
+  '128-mono': { kbps: 128, channels: 1, label: '128 kbps mono' },
+  '128-stereo': { kbps: 128, channels: 2, label: '128 kbps stereo' },
+  '256-stereo': { kbps: 256, channels: 2, label: '256 kbps stereo' },
+};
+const FORMAT_IDS = Object.keys(FORMATS) as OutputFormat[];
+
 export interface AudioOptions {
-  /** LUFS target, or 'auto': -16 for stereo, -19 for mono. */
+  /** The MP3 made: constant bitrate and channels. Applies to every preset. */
+  format: OutputFormat;
+  /** LUFS target, or 'auto': -16 for stereo output, -19 for mono. */
   loudness: 'auto' | number;
   noise: Level;
   leveling: Leveling;
@@ -20,8 +32,8 @@ export interface AudioOptions {
 }
 
 export const PRESETS: Record<Exclude<AudioPreset, 'custom'>, AudioOptions> = {
-  loudness: { loudness: 'auto', noise: 'off', leveling: 'off', rumble: false, deess: false },
-  voice: { loudness: 'auto', noise: 'light', leveling: 'gentle', rumble: true, deess: true },
+  loudness: { format: '128-stereo', loudness: 'auto', noise: 'off', leveling: 'off', rumble: false, deess: false },
+  voice: { format: '128-stereo', loudness: 'auto', noise: 'light', leveling: 'gentle', rumble: true, deess: true },
 };
 export const DEFAULT_CUSTOM: AudioOptions = { ...PRESETS.voice };
 
@@ -43,6 +55,7 @@ export function cleanOptions(input: unknown, base: AudioOptions = DEFAULT_CUSTOM
   }
   const bool = (v: unknown, fb: boolean) => (v === undefined || v === null ? fb : v === true);
   return {
+    format: pick(o.format, FORMAT_IDS, base.format, 'Output'),
     loudness,
     noise: pick(o.noise, ['off', 'light', 'strong'], base.noise, 'Noise reduction'),
     leveling: pick(o.leveling, ['off', 'gentle', 'strong'], base.leveling, 'Leveling'),
@@ -51,11 +64,13 @@ export function cleanOptions(input: unknown, base: AudioOptions = DEFAULT_CUSTOM
   };
 }
 
-export const optionsFor = (preset: AudioPreset, custom: AudioOptions): AudioOptions => (preset === 'custom' ? custom : PRESETS[preset]);
+/** The preset's steps; the output format is the show's own choice whatever the preset. */
+export const optionsFor = (preset: AudioPreset, custom: AudioOptions): AudioOptions => ({ ...(preset === 'custom' ? custom : PRESETS[preset]), format: custom.format });
 
 /** The filters before loudness normalisation, in order. */
 export function filterChain(o: AudioOptions): string[] {
-  const f: string[] = [];
+  // Mono or stereo first, so every later step (and the loudness reading) sees what will be heard.
+  const f: string[] = [`aformat=channel_layouts=${FORMATS[o.format].channels === 1 ? 'mono' : 'stereo'}`];
   if (o.rumble) f.push('highpass=f=80');
   if (o.noise === 'light') f.push('afftdn=nr=8:nf=-40');
   if (o.noise === 'strong') f.push('afftdn=nr=18:nf=-35:tn=1');
@@ -121,7 +136,7 @@ export async function probeAudio(file: string): Promise<Probed> {
   return { duration, channels: j.streams[0]!.channels ?? 2 };
 }
 
-export interface LoudnessResult { inputLufs: number; outputLufs: number | null; target: number; truePeakDb: number | null }
+export interface LoudnessResult { inputLufs: number; outputLufs: number | null; target: number; truePeakDb: number | null; format: OutputFormat; cover: boolean }
 
 const num = (v: unknown) => (v === undefined || v === null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 
@@ -135,9 +150,10 @@ function parseLoudnorm(stderr: string): Record<string, string> {
  * Process `input` into an MP3 at `output`. `onProgress` gets 0-100 across both passes.
  * Pass 1 measures the loudness; pass 2 applies the chain and a linear gain to reach the target.
  */
-export async function processFile(input: string, output: string, o: AudioOptions, onProgress: (pct: number) => void): Promise<LoudnessResult> {
+export async function processFile(input: string, output: string, o: AudioOptions, onProgress: (pct: number) => void, cover?: string | null): Promise<LoudnessResult> {
   const probed = await probeAudio(input);
-  const target = o.loudness === 'auto' ? (probed.channels === 1 ? -19 : -16) : o.loudness;
+  const fmt = FORMATS[o.format];
+  const target = o.loudness === 'auto' ? (fmt.channels === 1 ? -19 : -16) : o.loudness;
   const chain = filterChain(o);
   const progressOf = (from: number, to: number) => (line: string) => {
     const m = /^out_time_(?:us|ms)=(\d+)/.exec(line);
@@ -145,29 +161,38 @@ export async function processFile(input: string, output: string, o: AudioOptions
     const sec = Number(m[1]) / 1_000_000;
     onProgress(Math.min(to, Math.round(from + (to - from) * Math.min(1, sec / probed.duration))));
   };
-  const base = ['-nostdin', '-hide_banner', '-y', '-i', input, '-map', '0:a:0', '-vn'];
+  const base = ['-nostdin', '-hide_banner', '-y', '-i', input];
 
   const ln = `loudnorm=I=${target}:TP=-1:LRA=11`;
-  const pass1 = await run('ffmpeg', [...base, '-af', [...chain, `${ln}:print_format=json`].join(','), '-f', 'null', '-', '-progress', 'pipe:1', '-nostats'], progressOf(0, 48));
+  const pass1 = await run('ffmpeg', [...base, '-map', '0:a:0', '-vn', '-af', [...chain, `${ln}:print_format=json`].join(','), '-f', 'null', '-', '-progress', 'pipe:1', '-nostats'], progressOf(0, 48));
   if (pass1.code !== 0) throw new AudioError(`ffmpeg failed while measuring: ${lastLines(pass1.stderr)}`);
   const m = parseLoudnorm(pass1.stderr);
   const inputLufs = num(m.input_i);
   if (inputLufs === null || !Number.isFinite(inputLufs) || inputLufs < -70) throw new AudioError('The audio is silent, so there is nothing to level');
   const measured = `measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`;
 
-  const bitrate = probed.channels === 1 ? '96k' : '128k';
-  const pass2 = await run('ffmpeg', [
-    ...base, '-map_metadata', '0',
+  // The cover is the second input: shrunk to at most 1400 px and stored as a JPEG, marked as the front cover.
+  const encode = (withCover: boolean) => [
+    ...base, ...(withCover ? ['-i', cover!] : []), '-map', '0:a:0', ...(withCover ? ['-map', '1:v:0'] : []), '-map_metadata', '0',
     '-af', [...chain, `${ln}:${measured}:print_format=json`].join(','),
-    '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', bitrate, '-id3v2_version', '3', '-f', 'mp3', output, '-progress', 'pipe:1', '-nostats',
-  ], progressOf(50, 99));
+    ...(withCover ? ['-c:v', 'mjpeg', '-q:v', '3', '-vf', "scale='min(1400,iw)':'min(1400,ih)':force_original_aspect_ratio=decrease,format=yuvj420p",
+      '-disposition:v', 'attached_pic', '-metadata:s:v', 'title=Album cover', '-metadata:s:v', 'comment=Cover (front)'] : ['-vn']),
+    '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', `${fmt.kbps}k`, '-ac', String(fmt.channels), '-id3v2_version', '3', '-f', 'mp3', output, '-progress', 'pipe:1', '-nostats',
+  ];
+  let withCover = !!cover;
+  let pass2 = await run('ffmpeg', encode(withCover), progressOf(50, 99));
+  if (pass2.code !== 0 && withCover) {
+    // A picture ffmpeg can't read must not stop the audio: try again without it.
+    withCover = false;
+    pass2 = await run('ffmpeg', encode(false), progressOf(50, 99));
+  }
   if (pass2.code !== 0) throw new AudioError(`ffmpeg failed while processing: ${lastLines(pass2.stderr)}`);
   let after: Record<string, string> | null = null;
   try {
     after = parseLoudnorm(pass2.stderr);
   } catch { /* the result isn't essential */ }
   onProgress(100);
-  return { inputLufs, outputLufs: num(after?.output_i), target, truePeakDb: num(after?.output_tp) };
+  return { inputLufs, outputLufs: num(after?.output_i), target, truePeakDb: num(after?.output_tp), format: o.format, cover: withCover };
 }
 
 const lastLines = (s: string) => s.trim().split('\n').slice(-3).join(' ').slice(0, 400);

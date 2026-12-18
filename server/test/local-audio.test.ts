@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { startLocalAudioWorker } from '../src/audio/jobs.js';
-import { cleanOptions, ffmpegStatus, filterChain, PRESETS, probeAudio } from '../src/audio/local.js';
+import { cleanOptions, ffmpegStatus, filterChain, FORMATS, optionsFor, PRESETS, probeAudio } from '../src/audio/local.js';
 import type { Db } from '../src/db/db.js';
 import { createApp } from '../src/http/app.js';
 import { setupDb, tempDir, testConfig } from './support/env.js';
@@ -75,9 +75,13 @@ after(async () => {
 });
 
 test('filter chains follow the options; custom options are checked', () => {
-  assert.deepEqual(filterChain(PRESETS.loudness), []);
+  assert.deepEqual(filterChain(PRESETS.loudness), ['aformat=channel_layouts=stereo']);
   const voice = filterChain(PRESETS.voice);
-  assert.deepEqual(voice.map((f) => f.split('=')[0]), ['highpass', 'afftdn', 'deesser', 'acompressor']);
+  assert.deepEqual(voice.map((f) => f.split('=')[0]), ['aformat', 'highpass', 'afftdn', 'deesser', 'acompressor']);
+  assert.equal(filterChain({ ...PRESETS.voice, format: '64-mono' })[0], 'aformat=channel_layouts=mono');
+  assert.deepEqual(Object.entries(FORMATS).map(([k, v]) => [k, v.kbps, v.channels]), [['64-mono', 64, 1], ['128-mono', 128, 1], ['128-stereo', 128, 2], ['256-stereo', 256, 2]]);
+  assert.equal(optionsFor('voice', { ...PRESETS.voice, format: '256-stereo' }).format, '256-stereo', 'the output format is the show’s whatever the preset');
+  assert.throws(() => cleanOptions({ format: '96-mono' }), /Output/);
   assert.ok(filterChain(cleanOptions({ noise: 'strong', leveling: 'strong' })).some((f) => f.startsWith('dynaudnorm')));
   assert.throws(() => cleanOptions({ noise: 'loud' }), /Noise reduction/);
   assert.throws(() => cleanOptions({ loudness: -5 }), /Loudness target/);
@@ -91,6 +95,7 @@ test('show settings: choose this server, a preset and custom options', opts, asy
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'cloud' })).status, 400);
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'local', localPreset: 'loud' })).status, 400);
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'local', localOptions: { noise: 'max' } })).status, 400);
+  assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'local', localOptions: { format: '320-stereo' } })).status, 400);
   r = await req('PUT', `/api/podcasts/${show}/auphonic`, { enabled: true, provider: 'local', localPreset: 'voice' });
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.settings.provider, 'local');
@@ -147,6 +152,59 @@ test('silent audio fails with a plain message and leaves the episode as it was',
   assert.equal(v.status, 'failed');
   assert.match(v.error, /silent/);
   assert.equal((await req('GET', `/api/podcasts/${show}/episodes/${e2}`)).json.episode.inFeed, false);
+});
+
+/** Streams of a file as ffprobe sees them. */
+const streams = (file: string): { codec_type: string; codec_name: string; channels?: number; bit_rate?: string; width?: number; disposition?: { attached_pic?: number } }[] =>
+  JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,channels,bit_rate,width:stream_disposition=attached_pic', '-of', 'json', file]).toString()).streams;
+
+test('the output bitrate and channels follow the show’s choice; the episode’s artwork becomes the MP3’s cover', opts, async () => {
+  const dir = await tempDir('cover');
+  const png = path.join(dir, 'art.png');
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=teal:s=900x900:d=1', '-frames:v', '1', png]);
+  const art = await upload('ep1-art.png', await readFile(png));
+  assert.equal((await req('PATCH', `/api/podcasts/${show}/episodes/${episode}`, { image: { mediaId: art.id } })).status, 200);
+  const expect: [string, number, number][] = [['64-mono', 1, 64000], ['128-mono', 1, 128000], ['256-stereo', 2, 256000]];
+  for (const [format, channels, bitRate] of expect) {
+    const put = await req('PUT', `/api/podcasts/${show}/auphonic`, { localPreset: 'voice', localOptions: { format } });
+    assert.equal(put.status, 200, put.text);
+    assert.equal(put.json.settings.localOptions.format, format);
+    assert.equal((await req('POST', `/api/podcasts/${show}/episodes/${episode}/process`, { reprocess: true })).status, 200);
+    await waitFor(async () => ['done', 'failed'].includes((await processing()).status));
+    const v = await processing();
+    assert.equal(v.status, 'done', v.error);
+    assert.equal(v.result.format, format);
+    assert.equal(v.result.cover, true);
+    assert.equal(v.result.target, channels === 1 ? -19 : -16, 'mono is leveled to -19 LUFS, stereo to -16');
+    const ep = (await req('GET', `/api/podcasts/${show}/episodes/${episode}`)).json.episode;
+    const s = streams(disk(ep.enclosure.url));
+    const audio = s.find((x) => x.codec_type === 'audio')!;
+    assert.equal(audio.channels, channels);
+    assert.equal(Number(audio.bit_rate), bitRate);
+    const pic = s.find((x) => x.codec_type === 'video')!;
+    assert.ok(pic && pic.disposition?.attached_pic === 1, 'the artwork is the cover picture');
+  }
+  // Writing chapters into the new MP3 keeps its cover.
+  let ch = await req('PUT', `/api/podcasts/${show}/episodes/${episode}/chapters`, { chapters: [{ startTime: 0, title: 'Intro' }, { startTime: 2, title: 'Next' }], writeToMp3: true });
+  assert.equal(ch.status, 200, ch.text);
+  for (let i = 0; i < 100 && ch.json.writing; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    ch = await req('GET', `/api/podcasts/${show}/episodes/${episode}/chapters`);
+  }
+  assert.equal(ch.json.mp3Write.status, 'done', ch.json.mp3Write.error);
+  const url = (await req('GET', `/api/podcasts/${show}/episodes/${episode}`)).json.episode.enclosure.url;
+  assert.ok(streams(disk(url)).some((x) => x.codec_type === 'video'), 'cover kept after chapters are written');
+});
+
+test('with no stored artwork the MP3 simply has no cover', opts, async () => {
+  const dir = await tempDir('nocover');
+  const f = path.join(dir, 'n.mp3');
+  const up = await upload('nocover01.mp3', await tone(f, 2));
+  const e4 = (await req('POST', `/api/podcasts/${show}/episodes`, { title: 'No art', episode: 4, status: 'draft' })).json.episode.id;
+  await req('POST', `/api/podcasts/${show}/episodes/${e4}/process`, { mediaId: up.id });
+  await waitFor(async () => (await req('GET', `/api/podcasts/${show}/episodes/${e4}/process`)).json.processing.status === 'done');
+  const v = (await req('GET', `/api/podcasts/${show}/episodes/${e4}/process`)).json.processing;
+  assert.equal(v.result.cover, false);
 });
 
 test('a job found mid-run after a restart is queued again', opts, async () => {

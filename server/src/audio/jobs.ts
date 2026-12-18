@@ -18,6 +18,24 @@ import { storeFor } from '../storage/store.js';
 import { baseName, failJobPublic, isPublicNow, setLocalKick, showSettings, staging } from '../auphonic/auphonic.js';
 import { optionsFor, probeAudio, processFile } from './local.js';
 
+/** The episode's artwork, else the show's, when it is stored on this site. Written to a staging file. */
+async function coverFile(db: Db, config: Config, j: LocalJob, dest: string): Promise<string | null> {
+  const e = await maybeOne<{ a: string | null; b: string | null }>(
+    db, `SELECT e.itunes_image_url AS a, p.image_url AS b FROM episodes e JOIN podcasts p ON p.id = e.podcast_id WHERE e.id = $1`, [j.episode_id]);
+  for (const url of [e?.a, e?.b]) {
+    if (!url || !url.startsWith(config.mediaBaseUrl + '/')) continue;
+    const m = await maybeOne<{ storage_key: string | null; storage_provider: string | null }>(
+      db, `SELECT storage_key, storage_provider FROM media_files WHERE podcast_id = $1 AND public_path = $2 AND kind = 'image' AND status = 'done' ORDER BY created_at DESC LIMIT 1`,
+      [j.podcast_id, url.slice(config.mediaBaseUrl.length)]);
+    if (!m?.storage_key) continue;
+    try {
+      await storeFor(config, m.storage_provider).getToFile(m.storage_key, dest);
+      return dest;
+    } catch { /* try the next one */ }
+  }
+  return null;
+}
+
 interface LocalJob {
   id: string; podcast_id: string; episode_id: string; original_media_id: string | null;
   publish_intent: { pubDate: string | null } | null;
@@ -56,8 +74,10 @@ async function runJob(db: Db, config: Config, j: LocalJob, tmp: string[], log?: 
   const id = randomBytes(8).toString('hex');
   const src = path.join(staging(config), `${id}-in${path.extname(m.original_name ?? '') || '.audio'}`);
   const out = path.join(staging(config), `${id}-out.mp3`);
-  tmp.push(src, out);
+  const art = path.join(staging(config), `${id}-cover`);
+  tmp.push(src, out, art);
   await storeFor(config, m.storage_provider).getToFile(m.storage_key, src);
+  const cover = await coverFile(db, config, j, art);
 
   let last = -1;
   let writing: Promise<unknown> = Promise.resolve();
@@ -68,7 +88,7 @@ async function runJob(db: Db, config: Config, j: LocalJob, tmp: string[], log?: 
       `UPDATE auphonic_jobs SET progress = $2, status_string = $3, updated_at = now() WHERE id = $1`,
       [j.id, pct, pct < 49 ? 'Measuring loudness' : 'Cleaning and leveling'],
     )).catch(() => {});
-  });
+  }, cover);
   await writing;
   await db.query(`UPDATE auphonic_jobs SET status = 'importing', status_string = 'Saving', progress = 100, updated_at = now() WHERE id = $1`, [j.id]);
 
