@@ -2247,7 +2247,7 @@ async function viewEpisode(p, canEdit, episodeId) {
   const isLocal = auph?.settings?.provider === 'local';
   const who = isLocal ? 'this server' : 'Auphonic';
   const auphOn = !!(auph?.settings?.enabled && (isLocal ? auph.local?.available : auph.configured && auph.settings.preset));
-  const LOCAL_PRESETS = { loudness: 'Loudness only', voice: 'Voice clean', custom: 'Custom' };
+  const LOCAL_PRESETS = { loudness: 'Loudness only', voice: 'Voice clean', studio: 'Studio voice', custom: 'Custom' };
 
   const unsaved = new Set(); // uploads not yet saved into the episode
   let dirty = false;
@@ -3866,7 +3866,8 @@ async function auphonicShowPanel(p, canEdit) {
     // ── on this server
     const lp = h('select', { disabled: !canEdit },
       h('option', { value: 'loudness' }, 'Loudness only'),
-      h('option', { value: 'voice' }, 'Voice clean (recommended)'),
+      h('option', { value: 'voice' }, 'Voice clean'),
+      h('option', { value: 'studio' }, 'Studio voice (AI noise removal, recommended)'),
       h('option', { value: 'custom' }, 'Custom'));
     lp.value = st.localPreset;
     const lo = st.localOptions;
@@ -3877,25 +3878,29 @@ async function auphonicShowPanel(p, canEdit) {
       h('option', { value: '256-stereo' }, '256 kbps stereo (music-heavy shows)'));
     format.value = lo.format;
     const target = h('input', { type: 'text', inputmode: 'decimal', value: lo.loudness === 'auto' ? 'auto' : String(lo.loudness), disabled: !canEdit, style: 'max-width:120px' });
-    const noise = h('select', { disabled: !canEdit }, h('option', { value: 'off' }, 'Off'), h('option', { value: 'light' }, 'Light'), h('option', { value: 'strong' }, 'Strong'));
+    const noise = h('select', { disabled: !canEdit }, h('option', { value: 'off' }, 'Off'), h('option', { value: 'light' }, 'Light'), h('option', { value: 'strong' }, 'Strong'),
+      h('option', { value: 'ai' }, 'AI (speech only; reduces music)'));
     noise.value = lo.noise;
-    const leveling = h('select', { disabled: !canEdit }, h('option', { value: 'off' }, 'Off'), h('option', { value: 'gentle' }, 'Gentle'), h('option', { value: 'strong' }, 'Strong'));
+    const leveling = h('select', { disabled: !canEdit }, h('option', { value: 'off' }, 'Off'), h('option', { value: 'gentle' }, 'Gentle'), h('option', { value: 'strong' }, 'Strong'),
+      h('option', { value: 'adaptive' }, 'Adaptive (follows each speaker)'));
     leveling.value = lo.leveling;
     const rumble = h('input', { type: 'checkbox', checked: lo.rumble, disabled: !canEdit });
     const deess = h('input', { type: 'checkbox', checked: lo.deess, disabled: !canEdit });
     const DESC = {
       loudness: 'Sets the volume to the podcast standard (-16 LUFS stereo, -19 mono) and nothing else.',
       voice: 'Cuts low rumble, reduces background noise, softens harsh “s” sounds, evens out loud and quiet parts, then sets the volume.',
+      studio: 'Like Voice clean, but noise is removed by an AI model that handles hiss, fans and room sound much better, and levels follow each speaker so a quiet guest comes up to match the host without lifting the noise between words. It treats music as noise, so intros, outros and music beds are reduced: use Voice clean for shows that have them.',
       custom: 'Choose each step yourself.',
     };
     const lpHint = h('p', { class: 'hint' });
     const customBox = h('div', { class: 'fields-grid', style: 'margin-top:8px' },
       field('Loudness target', target, '“auto” is -16 LUFS for stereo output and -19 for mono. Or type a number from -30 to -10.'),
       field('Noise reduction', noise),
-      field('Leveling', leveling, 'Evens out loud and quiet parts.'),
+      field('Leveling', leveling, 'Evens out loud and quiet parts. Adaptive follows each speaker and keeps pauses quiet.'),
       h('div', null, h('label', { class: 'check' }, rumble, 'Cut low rumble'), h('label', { class: 'check' }, deess, 'Soften harsh “s” sounds')));
     const localBox = h('div', null,
       a.local?.available ? null : h('p', { class: 'warn-note' }, 'ffmpeg isn’t installed on this server. Update PodSovereign (Site settings) to add it, then come back here.'),
+      a.local?.available && a.local.aiNoise === false ? h('p', { class: 'warn-note' }, 'This server’s ffmpeg has no AI noise removal, so Studio voice and the AI option will fail. Light and Strong still work.') : null,
       h('div', { class: 'fields-grid' }, field('Preset', lp), field('Output', format, 'Constant bitrate MP3. Mono halves the file size for single-voice shows.')), lpHint, customBox,
       h('p', { class: 'hint' }, 'Your audio never leaves this server. The episode’s artwork (or the show’s) is embedded in the MP3 as its cover. Nothing is cut, so chapters and transcripts stay in time. The original upload is kept, and each episode has a Reprocess button. Jobs run one at a time, so a long episode can take a few minutes.'));
     // ── Auphonic
@@ -4739,6 +4744,7 @@ function audioSitePanel() {
       h('p', { class: 'muted' }, 'Shows can clean up and level new uploads on this server with ffmpeg, so audio never leaves your machine. Turn it on per show under the show’s Settings → Audio processing.'),
       h('p', null, a.ffmpeg.ok ? h('span', { class: 'light on' }, `ffmpeg ${a.ffmpeg.version ?? ''} is installed`) : h('span', { class: 'light bad' }, 'ffmpeg isn’t installed')),
       ...(a.ffmpeg.ok ? [] : [h('p', { class: 'hint' }, 'Run Update now to get an image that includes ffmpeg.')]),
+      ...(a.ffmpeg.ok ? [h('p', null, a.ffmpeg.aiNoise ? h('span', { class: 'light on' }, 'AI noise removal is available') : h('span', { class: 'light bad' }, 'AI noise removal isn’t available in this ffmpeg'))] : []),
       h('p', { class: 'hint' }, a.queued ? `${a.queued} ${a.queued === 1 ? 'job is' : 'jobs are'} waiting or running. They run one at a time.` : 'No jobs waiting.'),
       h('p', { class: 'hint' }, 'A 4-core, 8 GB server handles this comfortably. An hour of audio takes a minute or two.'));
   }).catch((e) => panel.replaceChildren(h('h2', null, 'Audio processing'), h('p', { class: 'error' }, e.message)));

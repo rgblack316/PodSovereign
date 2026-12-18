@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { startLocalAudioWorker } from '../src/audio/jobs.js';
-import { cleanOptions, ffmpegStatus, filterChain, FORMATS, optionsFor, PRESETS, probeAudio } from '../src/audio/local.js';
+import { cleanOptions, ffmpegStatus, filterChain, FORMATS, optionsFor, PRESETS, probeAudio, processFile, RNNOISE_MODEL } from '../src/audio/local.js';
 import type { Db } from '../src/db/db.js';
 import { createApp } from '../src/http/app.js';
 import { setupDb, tempDir, testConfig } from './support/env.js';
@@ -82,6 +83,11 @@ test('filter chains follow the options; custom options are checked', () => {
   assert.deepEqual(Object.entries(FORMATS).map(([k, v]) => [k, v.kbps, v.channels]), [['64-mono', 64, 1], ['128-mono', 128, 1], ['128-stereo', 128, 2], ['256-stereo', 256, 2]]);
   assert.equal(optionsFor('voice', { ...PRESETS.voice, format: '256-stereo' }).format, '256-stereo', 'the output format is the show’s whatever the preset');
   assert.throws(() => cleanOptions({ format: '96-mono' }), /Output/);
+  const studio = filterChain(PRESETS.studio).map((f) => f.split('=')[0]);
+  assert.deepEqual(studio, ['aformat', 'highpass', 'arnndn', 'deesser', 'dynaudnorm', 'agate', 'acompressor']);
+  assert.ok(filterChain(PRESETS.studio).find((f) => f.startsWith('arnndn'))!.includes(RNNOISE_MODEL), 'the bundled model');
+  assert.ok(existsSync(RNNOISE_MODEL), 'the model file ships with the app');
+  assert.equal(cleanOptions({ noise: 'ai', leveling: 'adaptive' }).noise, 'ai');
   assert.ok(filterChain(cleanOptions({ noise: 'strong', leveling: 'strong' })).some((f) => f.startsWith('dynaudnorm')));
   assert.throws(() => cleanOptions({ noise: 'loud' }), /Noise reduction/);
   assert.throws(() => cleanOptions({ loudness: -5 }), /Loudness target/);
@@ -91,11 +97,14 @@ test('filter chains follow the options; custom options are checked', () => {
 test('show settings: choose this server, a preset and custom options', opts, async () => {
   let r = await req('GET', `/api/podcasts/${show}/auphonic`);
   assert.equal(r.json.local.available, true);
+  assert.equal(typeof r.json.local.aiNoise, 'boolean');
   assert.equal(r.json.settings.provider, 'auphonic');
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'cloud' })).status, 400);
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'local', localPreset: 'loud' })).status, 400);
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'local', localOptions: { noise: 'max' } })).status, 400);
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'local', localOptions: { format: '320-stereo' } })).status, 400);
+  assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { provider: 'local', localPreset: 'studio' })).status, 200, 'the Studio voice preset is accepted');
+  assert.equal((await req('GET', `/api/podcasts/${show}/auphonic`)).json.settings.localPreset, 'studio');
   r = await req('PUT', `/api/podcasts/${show}/auphonic`, { enabled: true, provider: 'local', localPreset: 'voice' });
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.settings.provider, 'local');
@@ -205,6 +214,50 @@ test('with no stored artwork the MP3 simply has no cover', opts, async () => {
   await waitFor(async () => (await req('GET', `/api/podcasts/${show}/episodes/${e4}/process`)).json.processing.status === 'done');
   const v = (await req('GET', `/api/podcasts/${show}/episodes/${e4}/process`)).json.processing;
   assert.equal(v.result.cover, false);
+});
+
+// ───────────── Studio voice vs Voice clean on speech over hiss ─────────────
+
+const HAVE_SPEECH = HAVE_FFMPEG && spawnSync('espeak-ng', ['--version']).status === 0;
+
+/** RMS level in dB of seconds a..b of a file. */
+function rmsDb(file: string, a: number, b: number): number {
+  const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-ss', String(a), '-t', String(b - a), '-i', file, '-af', 'astats=measure_overall=RMS_level:measure_perchannel=none', '-f', 'null', '-'], { encoding: 'utf8' });
+  const m = [...r.stderr.matchAll(/RMS level dB:\s*(-?[\d.]+|-inf)/g)].pop();
+  return !m || m[1] === '-inf' ? -120 : Number(m[1]);
+}
+
+test('Studio voice evens out a loud and a quiet speaker and keeps the hiss between words down', { skip: HAVE_SPEECH ? false : 'needs ffmpeg and espeak-ng' }, async () => {
+  const dir = await tempDir('studio');
+  const f = (n: string) => path.join(dir, n);
+  const ff = (...a: string[]) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...a]);
+  execFileSync('espeak-ng', ['-v', 'en-us', '-s', '150', '-w', f('a.wav'), 'Welcome back to the show. Today we are talking about growing tomatoes in a small backyard garden.']);
+  execFileSync('espeak-ng', ['-v', 'en-us+f3', '-s', '150', '-w', f('b.wav'), 'That is right. The trick is to water early in the morning and stake the plants before they get tall.']);
+  for (const n of ['a', 'b']) ff('-i', f(`${n}.wav`), '-ar', '44100', '-ac', '1', f(`${n}44.wav`));
+  const da = (await probeAudio(f('a44.wav'))).duration;
+  const db_ = (await probeAudio(f('b44.wav'))).duration;
+  // loud, pause, quiet, pause, loud, pause, quiet, pause
+  ff('-i', f('a44.wav'), '-i', f('b44.wav'), '-filter_complex',
+    '[0]volume=0.35,apad=pad_dur=1.5[a];[1]volume=0.07,apad=pad_dur=1.5[b];[0]volume=0.35,apad=pad_dur=1.5[c];[1]volume=0.07,apad=pad_dur=1.5[d];[a][b][c][d]concat=n=4:v=0:a=1[s]', '-map', '[s]', f('speech.wav'));
+  const total = (await probeAudio(f('speech.wav'))).duration;
+  ff('-f', 'lavfi', '-i', `anoisesrc=d=${total}:c=pink:a=0.025:r=44100`, '-f', 'lavfi', '-i', `sine=f=60:d=${total}:r=44100,volume=0.006`, '-i', f('speech.wav'),
+    '-filter_complex', '[0][1][2]amix=inputs=3:normalize=0,aformat=channel_layouts=stereo', '-c:a', 'pcm_s16le', f('noisy.wav'));
+  const seg = [0, da + 1.5, da + db_ + 3, 2 * da + db_ + 4.5];
+  const speech = [[seg[0]! + 0.5, seg[0]! + da - 0.5], [seg[1]! + 0.5, seg[1]! + db_ - 0.5], [seg[2]! + 0.5, seg[2]! + da - 0.5], [seg[3]! + 0.5, seg[3]! + db_ - 0.5]] as const;
+  const gaps = [[da + 0.3, da + 1.2], [seg[1]! + db_ + 0.3, seg[1]! + db_ + 1.2], [seg[2]! + da + 0.3, seg[2]! + da + 1.2]] as const;
+  const measure = async (preset: 'voice' | 'studio') => {
+    const out = f(`${preset}.mp3`);
+    const r = await processFile(f('noisy.wav'), out, PRESETS[preset], () => {});
+    assert.ok(Math.abs((r.outputLufs ?? -99) - r.target) < 1.5, `${preset} reaches the loudness target (${r.outputLufs})`);
+    const loud = (rmsDb(out, ...speech[0]) + rmsDb(out, ...speech[2])) / 2;
+    const quiet = (rmsDb(out, ...speech[1]) + rmsDb(out, ...speech[3])) / 2;
+    const gap = gaps.reduce((s, g) => s + rmsDb(out, g[0], g[1]), 0) / gaps.length;
+    return { spread: loud - quiet, snr: quiet - gap };
+  };
+  const voice = await measure('voice');
+  const studio = await measure('studio');
+  assert.ok(studio.spread < voice.spread - 3, `speaker spread: studio ${studio.spread.toFixed(1)} dB, voice ${voice.spread.toFixed(1)} dB`);
+  assert.ok(studio.snr > voice.snr + 10, `the quiet speaker over the hiss: studio ${studio.snr.toFixed(1)} dB, voice ${voice.snr.toFixed(1)} dB`);
 });
 
 test('a job found mid-run after a restart is queued again', opts, async () => {
