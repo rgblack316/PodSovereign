@@ -55,3 +55,23 @@ The episode's artwork (or the show's, when the episode has none) is embedded in 
 ## Requirements
 
 ffmpeg is in the Docker image. Site settings → Audio processing shows whether it is found. A 4-core, 8 GB server is comfortable; an hour of audio takes about a minute or two.
+
+## Transcripts (whisper)
+
+whisper.cpp turns speech into text on this server. Nothing about the audio is sent out; the one download is the model file.
+
+- **Site settings → Audio processing → Transcripts (whisper):** download a model, choose the one in use, set the thread count. Models are kept in the data folder (`/data/whisper`).
+- **Per show** (Settings → Audio processing → Transcripts on this server): make a transcript for each new upload, and the language (empty uses the show's language; `auto` lets whisper detect it). Turning it on applies to audio added from then on. If the show also cleans up audio on this server, the transcript waits for that to finish.
+- **Per episode** (Transcripts section): *Make a transcript on this server*, or *Make it again*.
+- Each run stores `<name>.srt`, `.vtt`, `.json` and `.txt` next to the episode's audio name and lists them as `podcast:transcript` (the captions types marked `rel="captions"`). Transcripts added by hand in other formats (an HTML page, say) are kept. Making one again replaces the four files at the same addresses.
+- Sound notes such as `[BLANK_AUDIO]` and `(music)` are dropped. English-only models always use English.
+- A failed job says why (model not downloaded, no speech found, file unreadable) and can be tried again. Jobs run one at a time, taking turns with audio processing; a restart queues an interrupted job again.
+
+| Model | File | Good for |
+| --- | --- | --- |
+| Tiny / Base | 75 / 142 MB | Quick drafts, clear speech |
+| Small | 466 MB | A good default for English or other languages; roughly 2 to 3 times real time on 4 cores |
+| Medium (English) | 1.5 GB | Best English accuracy; wants about 8 cores |
+| Large turbo | 574 MB (quantized) | Other languages |
+
+whisper-cli is built into the Docker image from whisper.cpp (the first Update after this release takes a few extra minutes to build it). The model download needs the server to reach huggingface.co. Accuracy depends on the audio and model; check names and terms in the text before relying on it.

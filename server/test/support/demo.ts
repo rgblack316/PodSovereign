@@ -6,6 +6,7 @@
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { startLocalAudioWorker } from '../../src/audio/jobs.js';
+import { startTranscriptWorker } from '../../src/transcribe/jobs.js';
 import { createApp } from '../../src/http/app.js';
 import { claimNextJob, enqueueImport, runImportJob, startImportWorker } from '../../src/import/importer.js';
 import { startFakeS3 } from './fake-storage.js';
@@ -162,4 +163,5 @@ setInterval(() => {
 
 const server = http.createServer(createApp({ db, config, log: console.log }));
 startLocalAudioWorker({ db, config, log: console.log });
+startTranscriptWorker({ db, config, log: console.log });
 server.listen(port, '127.0.0.1', () => console.log(`demo ready on http://127.0.0.1:${port}  (randy@johnscreekstudios.com / demo password 123)`));

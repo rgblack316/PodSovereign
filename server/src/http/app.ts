@@ -51,6 +51,8 @@ import { GeminiError, testGemini } from '../chapters-ai/gemini.js';
 import { enabledProviders, isConfigured, makeChapters, providerMenu, saveEnabledProviders, type ProviderId } from '../chapters-ai/index.js';
 import { PodChaptersError, saveShowSettings as savePodChaptersSettings, showSettings as podChaptersSettings, testPodChaptersKey } from '../podchapters/podchapters.js';
 import { ffmpegStatus } from '../audio/local.js';
+import { queueTranscript, saveShowTranscription, saveSiteTranscription, showTranscription, siteTranscription, transcriptView } from '../transcribe/jobs.js';
+import { deleteModel, downloadStatus, installedModels, MODELS, startModelDownload, TranscribeError, whisperStatus } from '../transcribe/whisper.js';
 import { applyShownotes, handleWebhook, isRunning, latestJob, listPresets, processingView, saveShowSettings, setPublishIntent, showSettings, startProcessing, testAuphonicKey, AuphonicError } from '../auphonic/auphonic.js';
 import { chaptersFromAudio, getChapters, isWritingMp3, saveChapters, startMp3ChapterWrite } from '../publish/chapters.js';
 import { Op3Error, op3Daily, op3State, requestOp3Refresh, testOp3Token } from '../stats/op3.js';
@@ -582,6 +584,69 @@ export function createApp(deps: AppDeps) {
     const f = await ffmpegStatus(true);
     const running = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM auphonic_jobs WHERE provider = 'local' AND status IN ('starting', 'processing', 'importing')`);
     sendJson(ctx.res, 200, { ffmpeg: f, queued: Number(running.rows[0]?.n ?? 0) });
+  });
+
+  // ── Transcripts made on this server (whisper) ──
+  const transcribeErr = (e: unknown): never => {
+    if (e instanceof TranscribeError) throw new HttpError(e.status, e.message);
+    throw e;
+  };
+
+  router.get('/api/podcasts/:id/transcription', async (ctx) => {
+    const { podcastId } = await requirePodcast(ctx, 'viewer');
+    sendJson(ctx.res, 200, { settings: await showTranscription(db, podcastId), available: (await whisperStatus()).ok, model: (await siteTranscription(db)).model });
+  });
+
+  router.put('/api/podcasts/:id/transcription', async (ctx) => {
+    const { podcastId } = await requirePodcast(ctx, 'editor');
+    const settings = await saveShowTranscription(db, podcastId, await readJson(ctx.req)).catch(transcribeErr);
+    sendJson(ctx.res, 200, { settings });
+  });
+
+  router.get('/api/podcasts/:id/episodes/:episodeId/transcription', async (ctx) => {
+    await requirePodcast(ctx, 'viewer');
+    sendJson(ctx.res, 200, { job: await transcriptView(db, ctx.params.episodeId!), available: (await whisperStatus()).ok });
+  });
+
+  router.post('/api/podcasts/:id/episodes/:episodeId/transcription', async (ctx) => {
+    const { podcastId } = await requirePodcast(ctx, 'editor');
+    const body = await readJson(ctx.req);
+    await queueTranscript(db, config, podcastId, ctx.params.episodeId!, { language: typeof body.language === 'string' ? body.language : null }).catch(transcribeErr);
+    sendJson(ctx.res, 200, { job: await transcriptView(db, ctx.params.episodeId!) });
+  });
+
+  const transcriptionSite = async () => {
+    const [w, installed, s] = await Promise.all([whisperStatus(true), installedModels(config), siteTranscription(db)]);
+    const queued = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM transcript_jobs WHERE status IN ('queued', 'processing', 'saving')`);
+    return { whisper: w, models: MODELS.map((m) => ({ ...m, installedBytes: installed[m.id] ?? null })), downloads: downloadStatus(), settings: s, queued: Number(queued.rows[0]?.n ?? 0) };
+  };
+
+  router.get('/api/admin/site/transcription', async (ctx) => {
+    await requireAdmin(ctx);
+    sendJson(ctx.res, 200, await transcriptionSite());
+  });
+
+  router.put('/api/admin/site/transcription', async (ctx) => {
+    await requireAdmin(ctx);
+    await saveSiteTranscription(db, await readJson(ctx.req)).catch(transcribeErr);
+    sendJson(ctx.res, 200, await transcriptionSite());
+  });
+
+  router.post('/api/admin/site/transcription/download', async (ctx) => {
+    await requireAdmin(ctx);
+    const body = await readJson(ctx.req);
+    try {
+      startModelDownload(config, String(body.model ?? ''));
+    } catch (e) {
+      transcribeErr(e);
+    }
+    sendJson(ctx.res, 200, await transcriptionSite());
+  });
+
+  router.delete('/api/admin/site/transcription/models/:model', async (ctx) => {
+    await requireAdmin(ctx);
+    await deleteModel(config, ctx.params.model!).catch(transcribeErr);
+    sendJson(ctx.res, 200, await transcriptionSite());
   });
 
   router.post('/api/admin/site/test-auphonic', async (ctx) => {
