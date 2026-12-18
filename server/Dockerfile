@@ -6,11 +6,12 @@ ENV NODE_ENV=production \
     NPM_CONFIG_FUND=false \
     NPM_CONFIG_AUDIT=false
 
+# ffmpeg for processing audio on this server (Settings → Audio processing).
 # pg_dump for backups from the admin panel. Version 16 matches the database (postgres:16 in docker-compose.yml);
 # Debian's own client is older and refuses to dump a newer server, so it comes from the PostgreSQL repository.
 # (Slim images leave out the man-page folders, and the client's install step fails without them.)
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl \
+ && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg \
  && install -d /usr/share/postgresql-common/pgdg \
  && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
  && . /etc/os-release \

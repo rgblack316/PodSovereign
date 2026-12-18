@@ -25,6 +25,7 @@ import { updateEpisode } from '../publish/episodes.js';
 import { activeStore } from '../storage/store.js';
 import { mediaPath } from '../urls.js';
 import { stripTags } from '../chapters-ai/transcript.js';
+import { AudioError, cleanOptions, DEFAULT_CUSTOM, ffmpegStatus, type AudioOptions, type AudioPreset } from '../audio/local.js';
 
 export class AuphonicError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -83,16 +84,21 @@ export async function listPresets(config: Config): Promise<{ uuid: string; name:
 // ───────────── show settings ─────────────
 
 export async function showSettings(q: Queryable, podcastId: string) {
-  const r = (await maybeOne<{ auphonic_enabled: boolean; auphonic_preset: string | null; auphonic_preset_name: string | null; auphonic_transcripts: boolean; auphonic_chapters: ChapterSource; auphonic_shownotes: boolean }>(
-    q, `SELECT auphonic_enabled, auphonic_preset, auphonic_preset_name, auphonic_transcripts, auphonic_chapters, auphonic_shownotes FROM podcasts WHERE id = $1`, [podcastId],
+  const r = (await maybeOne<{
+    auphonic_enabled: boolean; auphonic_preset: string | null; auphonic_preset_name: string | null; auphonic_transcripts: boolean; auphonic_chapters: ChapterSource; auphonic_shownotes: boolean;
+    audio_provider: Provider; audio_preset: AudioPreset; audio_options: Partial<AudioOptions>;
+  }>(
+    q, `SELECT auphonic_enabled, auphonic_preset, auphonic_preset_name, auphonic_transcripts, auphonic_chapters, auphonic_shownotes, audio_provider, audio_preset, audio_options FROM podcasts WHERE id = $1`, [podcastId],
   ))!;
   return {
     enabled: r.auphonic_enabled, preset: r.auphonic_preset, presetName: r.auphonic_preset_name, transcripts: r.auphonic_transcripts,
     chapters: r.auphonic_chapters, shownotes: r.auphonic_shownotes,
+    provider: r.audio_provider, localPreset: r.audio_preset, localOptions: cleanOptions(r.audio_options, DEFAULT_CUSTOM),
   };
 }
 
 export type ChapterSource = 'ours' | 'auphonic';
+export type Provider = 'auphonic' | 'local';
 export interface AiOptions {
   chapters: ChapterSource;
   shownotes: boolean;
@@ -115,15 +121,26 @@ export async function aiOptions(q: Queryable, podcastId: string, input: { chapte
   };
 }
 
-export async function saveShowSettings(db: Db, config: Config, podcastId: string, input: { enabled?: unknown; preset?: unknown; transcripts?: unknown; chapters?: unknown; shownotes?: unknown }) {
+export async function saveShowSettings(db: Db, config: Config, podcastId: string, input: { enabled?: unknown; preset?: unknown; transcripts?: unknown; chapters?: unknown; shownotes?: unknown; provider?: unknown; localPreset?: unknown; localOptions?: unknown }) {
   const cur = await showSettings(db, podcastId);
+  if (input.provider !== undefined && input.provider !== 'auphonic' && input.provider !== 'local') throw new AuphonicError('Processing runs on “auphonic” or “local”');
+  const provider: Provider = (input.provider as Provider | undefined) ?? cur.provider;
+  if (input.localPreset !== undefined && input.localPreset !== 'loudness' && input.localPreset !== 'voice' && input.localPreset !== 'custom') throw new AuphonicError('Choose Loudness only, Voice clean or Custom');
+  const localPreset: AudioPreset = (input.localPreset as AudioPreset | undefined) ?? cur.localPreset;
+  let localOptions = cur.localOptions;
+  try {
+    localOptions = cleanOptions(input.localOptions, cur.localOptions);
+  } catch (e) {
+    if (e instanceof AudioError) throw new AuphonicError(e.message);
+    throw e;
+  }
   const enabled = input.enabled === undefined ? cur.enabled : input.enabled === true;
   const transcripts = input.transcripts === undefined ? cur.transcripts : input.transcripts === true;
   const chapters = chapterSource(input.chapters, cur.chapters);
   const shownotes = input.shownotes === undefined ? cur.shownotes : input.shownotes === true;
   let preset = cur.preset;
   let presetName = cur.presetName;
-  if (input.preset !== undefined) {
+  if (provider === 'auphonic' && input.preset !== undefined) {
     if (input.preset === null || input.preset === '') {
       preset = presetName = null;
     } else {
@@ -133,17 +150,19 @@ export async function saveShowSettings(db: Db, config: Config, podcastId: string
       presetName = found.name;
     }
   }
-  if (enabled && !preset) throw new AuphonicError('Choose the Auphonic preset to use');
+  if (enabled && provider === 'auphonic' && !preset) throw new AuphonicError('Choose the Auphonic preset to use');
+  if (enabled && provider === 'local' && !(await ffmpegStatus()).ok) throw new AuphonicError('ffmpeg isn’t installed on this server, so it can’t process audio. Update PodSovereign or choose Auphonic.');
   await db.query(
-    `UPDATE podcasts SET auphonic_enabled = $2, auphonic_preset = $3, auphonic_preset_name = $4, auphonic_transcripts = $5, auphonic_chapters = $6, auphonic_shownotes = $7 WHERE id = $1`,
-    [podcastId, enabled, preset, presetName, transcripts, chapters, shownotes],
+    `UPDATE podcasts SET auphonic_enabled = $2, auphonic_preset = $3, auphonic_preset_name = $4, auphonic_transcripts = $5, auphonic_chapters = $6, auphonic_shownotes = $7,
+            audio_provider = $8, audio_preset = $9, audio_options = $10 WHERE id = $1`,
+    [podcastId, enabled, preset, presetName, transcripts, chapters, shownotes, provider, localPreset, JSON.stringify(localOptions)],
   );
 }
 
 // ───────────── building the production ─────────────
 
 /** The name to give Auphonic's files: the uploaded file's name ("ru053.mp3" → "ru053"), else show + episode. */
-async function baseName(q: Queryable, mediaId: string | null, fallback: string): Promise<string> {
+export async function baseName(q: Queryable, mediaId: string | null, fallback: string): Promise<string> {
   const m = mediaId ? await maybeOne<{ original_name: string | null; public_path: string }>(q, `SELECT original_name, public_path FROM media_files WHERE id = $1`, [mediaId]) : null;
   return (m && mediaStem(m)) || fallback;
 }
@@ -257,11 +276,17 @@ interface Job {
   status: 'starting' | 'processing' | 'importing' | 'done' | 'failed'; status_string: string | null; error: string | null;
   publish_intent: { pubDate: string | null } | null; created_at: Date; finished_at: Date | null;
   options: AiOptions | null; shownotes: Shownotes | null; shownotes_applied: boolean;
+  provider: Provider; progress: number | null; result: unknown;
 }
 
 export interface Shownotes { long: string | null; brief: string | null; subtitle: string | null; tags: string[] }
 
 export const RUNNING = ['starting', 'processing', 'importing'];
+
+/** Set by the local audio worker so a new job starts at once. */
+let localKick: (() => void) | null = null;
+export const setLocalKick = (fn: (() => void) | null) => { localKick = fn; };
+export const failJobPublic = (db: Db, jobId: string, error: string) => failJob(db, jobId, error);
 
 export async function latestJob(q: Queryable, episodeId: string): Promise<Job | null> {
   return maybeOne<Job>(q, `SELECT * FROM auphonic_jobs WHERE episode_id = $1 ORDER BY created_at DESC LIMIT 1`, [episodeId]);
@@ -276,6 +301,7 @@ export async function processingView(q: Queryable, episodeId: string) {
   return {
     status: j.status, stage: j.status_string, error: j.error, publishWhenDone: !!j.publish_intent,
     startedAt: j.created_at, finishedAt: j.finished_at, hasOriginal: !!j.original_media_id,
+    provider: j.provider, progress: j.progress, result: j.result,
     chapters: j.options?.chapters ?? 'ours', makesShownotes: !!j.options?.shownotes,
     shownotes: j.shownotes, shownotesApplied: j.shownotes_applied,
   };
@@ -299,11 +325,11 @@ async function inputMedia(q: Queryable, config: Config, podcastId: string, e: Ep
         q, `SELECT id, public_path, kind FROM media_files WHERE podcast_id = $1 AND public_path = $2 AND status = 'done' ORDER BY created_at DESC LIMIT 1`,
         [podcastId, e.enclosure_url.slice(config.mediaBaseUrl.length)])
       : null;
-  if (!m) throw new AuphonicError('The episode’s audio isn’t stored on this site, so it can’t be sent to Auphonic');
+  if (!m) throw new AuphonicError('The episode’s audio isn’t stored on this site, so it can’t be processed');
   return { id: m.id, url: config.mediaBaseUrl + m.public_path };
 }
 
-const isPublicNow = (e: { status: string; pub_date: Date | null }) => e.status === 'published' && (!e.pub_date || new Date(e.pub_date).getTime() <= Date.now());
+export const isPublicNow = (e: { status: string; pub_date: Date | null }) => e.status === 'published' && (!e.pub_date || new Date(e.pub_date).getTime() <= Date.now());
 
 /**
  * Send an episode to Auphonic. `publishIntent` is set when Publish was chosen
@@ -315,7 +341,8 @@ export async function startProcessing(db: Db, config: Config, podcastId: string,
   const e = await maybeOne<EpisodeData>(db, `SELECT * FROM episodes WHERE id = $1 AND podcast_id = $2`, [episodeId, podcastId]);
   if (!e) throw new AuphonicError('Episode not found', 404);
   const s = await showSettings(db, podcastId);
-  if (!s.preset) throw new AuphonicError('Choose an Auphonic preset for this show first (Settings → Auphonic)');
+  if (s.provider === 'auphonic' && !s.preset) throw new AuphonicError('Choose an Auphonic preset for this show first (Settings → Audio processing)');
+  if (s.provider === 'local' && !(await ffmpegStatus()).ok) throw new AuphonicError('ffmpeg isn’t installed on this server, so it can’t process audio. Update PodSovereign or choose Auphonic.');
   let input: { id: string; url: string };
   if (opts.mediaId) {
     // A new upload, not yet the episode's audio (it becomes that once processed).
@@ -337,9 +364,14 @@ export async function startProcessing(db: Db, config: Config, podcastId: string,
   const ai = await aiOptions(db, podcastId, opts.ai);
   const job = await one<{ id: string }>(
     db,
-    `INSERT INTO auphonic_jobs (podcast_id, episode_id, original_media_id, publish_intent, options) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-    [podcastId, episodeId, input.id, opts.publishIntent ? JSON.stringify(opts.publishIntent) : null, JSON.stringify(ai)],
+    `INSERT INTO auphonic_jobs (podcast_id, episode_id, original_media_id, publish_intent, options, provider) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+    [podcastId, episodeId, input.id, opts.publishIntent ? JSON.stringify(opts.publishIntent) : null, JSON.stringify(ai), s.provider],
   );
+  if (s.provider === 'local') {
+    // Waits its turn: the worker on this server picks it up (one at a time).
+    localKick?.();
+    return;
+  }
   try {
     const req = await productionRequest(db, config, podcastId, episodeId, input.url, ai, input.id);
     const p = await call<{ uuid: string; status_string?: string }>(config, 'POST', '/api/productions.json', req);
@@ -429,7 +461,7 @@ export async function checkJob(db: Db, config: Config, jobId: string, log?: (m: 
   }
 }
 
-const staging = (config: Config) => path.join(path.resolve(config.mediaDir), '.staging');
+export const staging = (config: Config) => path.join(path.resolve(config.mediaDir), '.staging');
 
 async function download(config: Config, url: string, dest: string): Promise<void> {
   const u = new URL(url);
@@ -622,7 +654,7 @@ export function startAuphonicWorker(deps: { db: Db; config: Config; log?: (m: st
         for (const r of rows) await checkJob(deps.db, deps.config, r.id, deps.log).catch((e) => deps.log?.(`auphonic check: ${(e as Error).message}`));
         // A job stuck 'starting' (the app restarted mid-request) is marked failed.
         await deps.db.query(`UPDATE auphonic_jobs SET status = 'failed', error = 'Sending to Auphonic was interrupted. Use Reprocess to try again.', finished_at = now()
-                              WHERE status = 'starting' AND updated_at < now() - interval '10 minutes'`);
+                              WHERE status = 'starting' AND provider = 'auphonic' AND updated_at < now() - interval '10 minutes'`);
       } finally {
         running = false;
       }
