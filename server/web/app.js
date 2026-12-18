@@ -2495,6 +2495,60 @@ async function viewEpisode(p, canEdit, episodeId) {
       drawTranscripts();
     },
   });
+  // Made on this server with whisper
+  const trBox = h('div', { class: 'process-box' });
+  let trJob = null;
+  let trAvailable = false;
+  function drawTr() {
+    if (!trAvailable || isNew) return trBox.replaceChildren();
+    const j = trJob;
+    const parts = [];
+    const start = async (again) => {
+      if (again && !confirm('Make the transcript again? It replaces this episode’s SRT, WebVTT, JSON and text transcripts.')) return;
+      try {
+        trJob = (await api('POST', `/api/podcasts/${p.id}/episodes/${ep.id}/transcription`, {})).job;
+        drawTr();
+        pollTr();
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+    const btn = (label, again) => h('button', { type: 'button', disabled: !ep.enclosure || dirty, title: dirty ? 'Save the episode first' : null, onclick: () => start(again) }, label);
+    if (j?.active) {
+      parts.push(h('p', { class: 'hint', role: 'status' }, j.status === 'queued'
+        ? `Waiting to make a transcript${j.waitingBehind ? ` (${j.waitingBehind} ahead)` : ''}…`
+        : `Making a transcript on this server (${j.progress ?? 0}%)…`));
+    } else if (j?.status === 'failed') {
+      parts.push(h('p', { class: 'error' }, `The transcript wasn’t made: ${j.error}`), h('div', { class: 'actions' }, btn('Try again', false)));
+    } else if (j?.status === 'done') {
+      const r = j.result ?? {};
+      parts.push(h('p', { class: 'hint' }, `Made on this server (${r.model}, ${r.cues} lines, ${r.words} words${r.seconds ? `, ${Math.max(1, Math.round(r.seconds / 60))} min` : ''}). Edit the text files in Transcripts if a name or term needs fixing.`), h('div', { class: 'actions' }, btn('Make it again', true)));
+    } else {
+      parts.push(h('div', { class: 'actions' }, btn('Make a transcript on this server', transcripts.length > 0)),
+        h('p', { class: 'hint' }, 'Listens to the episode’s audio here (nothing is sent out) and adds SRT, WebVTT, JSON and text transcripts. A long episode can take a while.'));
+    }
+    trBox.replaceChildren(...parts);
+  }
+  function pollTr() {
+    const t = setTimeout(async () => {
+      try {
+        const r = await api('GET', `/api/podcasts/${p.id}/episodes/${ep.id}/transcription`);
+        trJob = r.job;
+        if (trJob?.active) { drawTr(); return pollTr(); }
+        if (trJob?.status === 'done' && !dirty) return render(); // shows the new transcript files
+        drawTr();
+      } catch { /* stop */ }
+    }, 4000);
+    cleanup.push(() => clearTimeout(t));
+  }
+  if (!isNew) {
+    api('GET', `/api/podcasts/${p.id}/episodes/${ep.id}/transcription`).then((r) => {
+      trAvailable = r.available;
+      trJob = r.job;
+      drawTr();
+      if (trJob?.active) pollTr();
+    }).catch(() => {});
+  }
   function drawTranscripts() {
     tList.replaceChildren(...transcripts.map((t, i) => {
       const lang = h('input', { type: 'text', value: t.language ?? '', placeholder: 'en', 'aria-label': 'Language', class: 'short' });
@@ -2808,7 +2862,7 @@ async function viewEpisode(p, canEdit, episodeId) {
         fEditor.el)),
       h('div', { class: 'tabpanel', id: 'ep-tab-chapters', role: 'tabpanel', 'aria-labelledby': 'ep-t-chapters', hidden: true },
       h('section', { class: 'panel' }, h('h2', null, 'Transcripts and chapters'),
-        h('h3', { class: 'sub' }, 'Transcripts'), tList, tUp.el, h('div', { class: 'actions', style: 'margin-top:8px' }, tUp.button),
+        h('h3', { class: 'sub' }, 'Transcripts'), tList, tUp.el, h('div', { class: 'actions', style: 'margin-top:8px' }, tUp.button), trBox,
         h('h3', { class: 'sub' }, 'Chapters'), chEd.el)),
       h('div', { class: 'tabpanel', id: 'ep-tab-more', role: 'tabpanel', 'aria-labelledby': 'ep-t-more', hidden: true },
       h('section', { class: 'panel' }, h('h2', null, 'More tags and options'),
@@ -3972,6 +4026,42 @@ async function auphonicShowPanel(p, canEdit) {
   return panel;
 }
 
+function transcriptsShowPanel(p, canEdit) {
+  const panel = h('section', { class: 'panel' }, h('h2', null, 'Transcripts on this server'), h('p', { class: 'hint' }, 'Loading…'));
+  api('GET', `/api/podcasts/${p.id}/transcription`).then((a) => {
+    const head = [h('h2', null, 'Transcripts on this server'),
+      h('p', { class: 'muted' }, 'Turn speech into SRT, WebVTT, JSON and text transcripts with whisper, listed in the feed as podcast:transcript so apps can show captions. The audio never leaves this server. You can also make one for a single episode from its Transcripts section.')];
+    if (!a.available) {
+      panel.replaceChildren(...head, h('p', { class: 'hint' }, 'whisper isn’t installed on this server yet. Run Update now to add it.'));
+      return;
+    }
+    const auto = h('input', { type: 'checkbox', checked: a.settings.auto, disabled: !canEdit });
+    const lang = h('input', { type: 'text', value: a.settings.language ?? '', placeholder: a.settings.showLanguage ?? 'en', maxlength: 12, disabled: !canEdit, class: 'short' });
+    const err = formError();
+    const form = h('form', {
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        err.hidden = true;
+        busy(form, async () => {
+          try {
+            await api('PUT', `/api/podcasts/${p.id}/transcription`, { auto: auto.checked, language: lang.value.trim() || null });
+            toast('Transcript settings saved');
+          } catch (e) {
+            showError(err, e);
+          }
+        });
+      },
+    },
+    h('label', { class: 'check' }, auto, h('span', null, 'Make a transcript for each new upload', h('span', { class: 'hint' }, ' Starts with audio added from now on; if the show cleans up audio on this server, it waits until that’s done. Older episodes keep what they have.'))),
+    h('div', { class: 'fields-grid' }, field('Language', lang, `Leave empty to use the show’s language${a.settings.showLanguage ? ` (${a.settings.showLanguage})` : ''}, or type auto to let whisper detect it. English-only models always use English.`)),
+    h('p', { class: 'hint' }, `Model: ${a.model}. An administrator picks it in Site settings → Audio processing.`),
+    err,
+    canEdit ? h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save transcript settings')) : null);
+    panel.replaceChildren(...head, form);
+  }).catch((e) => panel.replaceChildren(h('h2', null, 'Transcripts on this server'), h('p', { class: 'error' }, e.message)));
+  return panel;
+}
+
 async function podchaptersShowPanel(p, canEdit) {
   const panel = h('section', { class: 'panel' });
   const title = h('h2', null, 'AI chapters');
@@ -4029,7 +4119,7 @@ async function tabSettings(p, canEdit, reload) {
   const parts = [
     ['podping', 'Podping', await tabPodping(p, canEdit, reload)],
     ['rebuild', 'Website rebuild', await siteBuildPanel(p, canEdit)],
-    ['auphonic', 'Audio processing', await auphonicShowPanel(p, canEdit)],
+    ['auphonic', 'Audio processing', h('div', null, await auphonicShowPanel(p, canEdit), transcriptsShowPanel(p, canEdit))],
     ['podchapters', 'AI chapters', await podchaptersShowPanel(p, canEdit)],
     ['prefixes', 'Stats prefixes', await tabPrefixes(p, canEdit, reload)],
     ['team', 'Team', await tabTeam(p, canEdit, reload)],
@@ -4746,9 +4836,54 @@ function audioSitePanel() {
       ...(a.ffmpeg.ok ? [] : [h('p', { class: 'hint' }, 'Run Update now to get an image that includes ffmpeg.')]),
       ...(a.ffmpeg.ok ? [h('p', null, a.ffmpeg.aiNoise ? h('span', { class: 'light on' }, 'AI noise removal is available') : h('span', { class: 'light bad' }, 'AI noise removal isn’t available in this ffmpeg'))] : []),
       h('p', { class: 'hint' }, a.queued ? `${a.queued} ${a.queued === 1 ? 'job is' : 'jobs are'} waiting or running. They run one at a time.` : 'No jobs waiting.'),
-      h('p', { class: 'hint' }, 'A 4-core, 8 GB server handles this comfortably. An hour of audio takes a minute or two.'));
+      h('p', { class: 'hint' }, 'A 4-core, 8 GB server handles this comfortably. An hour of audio takes a minute or two.'),
+      transcriptionSitePanel());
   }).catch((e) => panel.replaceChildren(h('h2', null, 'Audio processing'), h('p', { class: 'error' }, e.message)));
   return panel;
+}
+
+function transcriptionSitePanel() {
+  const box = h('div', { class: 'site-transcripts', style: 'margin-top:24px' }, h('h3', { class: 'sub' }, 'Transcripts (whisper)'), h('p', { class: 'hint' }, 'Checking…'));
+  let timer = null;
+  const mb = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} GB` : `${n} MB`);
+  async function act(method, path, body) {
+    try {
+      draw(await api(method, path, body));
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  function draw(t) {
+    clearTimeout(timer);
+    const w = t.whisper;
+    const downloading = t.downloads.filter((d) => !d.done && !d.error);
+    const rows = t.models.map((m) => {
+      const d = t.downloads.find((x) => x.model === m.id);
+      const active = d && !d.done && !d.error;
+      const inUse = t.settings.model === m.id;
+      return h('tr', null,
+        h('td', null, h('strong', null, m.label), h('div', { class: 'hint' }, `${m.note}. ${mb(m.mb)}, about ${m.ramGb} GB of RAM.`), d?.error ? h('div', { class: 'error' }, d.error) : null),
+        h('td', null, m.installedBytes ? (inUse ? h('span', { class: 'light on' }, 'In use') : 'Downloaded') : active ? `Downloading ${d.total ? Math.round((d.bytes / d.total) * 100) : 0}%` : 'Not downloaded'),
+        h('td', { class: 'actions-cell' },
+          m.installedBytes && !inUse ? h('button', { type: 'button', onclick: () => act('PUT', '/api/admin/site/transcription', { model: m.id }) }, 'Use this') : null,
+          !m.installedBytes && !active ? h('button', { type: 'button', onclick: () => act('POST', '/api/admin/site/transcription/download', { model: m.id }) }, 'Download') : null,
+          m.installedBytes && !inUse ? h('button', { type: 'button', class: 'quiet', onclick: () => { if (confirm(`Delete the ${m.label} model file?`)) act('DELETE', `/api/admin/site/transcription/models/${m.id}`); } }, 'Delete') : null));
+    });
+    const threads = h('input', { type: 'number', min: 1, max: 64, value: t.settings.threads ?? '', placeholder: 'auto', style: 'max-width:8em' });
+    box.replaceChildren(
+      h('h3', { class: 'sub' }, 'Transcripts (whisper)'),
+      h('p', { class: 'muted' }, 'whisper turns speech into text on this server. Download a model, then turn on transcripts per show (Settings → Audio processing) or make one from an episode’s Transcripts section. Models come from Hugging Face; that’s the only thing this downloads.'),
+      h('p', null, w.ok ? h('span', { class: 'light on' }, 'whisper is installed') : h('span', { class: 'light bad' }, 'whisper isn’t installed')),
+      ...(w.ok ? [] : [h('p', { class: 'hint' }, 'Run Update now to get an image that includes whisper.')]),
+      h('p', { class: 'hint' }, `This server has ${w.cpus} CPU cores and about ${w.memGb} GB of RAM. Small takes roughly 2 to 3 times the length of the audio on 4 cores; Base is about twice as fast. Jobs run one at a time, taking turns with audio processing.`),
+      h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Model'), h('th', null, 'Status'), h('th', null))), h('tbody', null, rows))),
+      h('div', { class: 'fields-grid' }, field('Threads', threads, `How many CPU cores whisper uses. Empty picks automatically (${Math.min(w.cpus, 8)} here).`)),
+      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => act('PUT', '/api/admin/site/transcription', { threads: threads.value === '' ? null : Number(threads.value) }) }, 'Save threads')),
+      h('p', { class: 'hint' }, t.queued ? `${t.queued} transcript ${t.queued === 1 ? 'job is' : 'jobs are'} waiting or running.` : 'No transcript jobs waiting.'));
+    if (downloading.length || t.queued) timer = setTimeout(() => { if (box.isConnected) api('GET', '/api/admin/site/transcription').then(draw).catch(() => {}); }, 2000);
+  }
+  api('GET', '/api/admin/site/transcription').then(draw).catch((e) => box.replaceChildren(h('h3', { class: 'sub' }, 'Transcripts (whisper)'), h('p', { class: 'error' }, e.message)));
+  return box;
 }
 
 function auphonicSitePanel(s) {

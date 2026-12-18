@@ -10,7 +10,7 @@ Cleaning, leveling and transcribing audio on the server itself, so files never g
 
 - [x] **Tier 1: ffmpeg chain.** Presets (Loudness only, Voice clean, Custom), two-pass loudness (-16 LUFS stereo, -19 mono), rumble filter, noise reduction, de-esser, compressor; constant-bitrate MP3 output (64 kbps mono, 128 kbps mono, 128 kbps stereo, 256 kbps stereo); the episode's artwork embedded as the MP3's cover; one job at a time; Reprocess from the kept original; the episode publishes when processing finishes
 - [x] **Tier 2: Studio voice.** AI noise removal (RNNoise) and adaptive leveling that follows each speaker without lifting the hiss between words. AI noise removal treats music as noise, so shows with music use Voice clean
-- [ ] **Tier 3: Transcripts.** whisper.cpp on the server makes SRT, VTT, JSON and TXT, attached as `podcast:transcript`; model and language choice; no outside transcription service. CPU-only, roughly 1 to 3 times real time, so an hour of audio can take 20 to 60 minutes; the medium model wants about 2 to 5 GB of RAM (8 vCPUs and 16 GB is the comfortable size)
+- [x] **Tier 3: Transcripts.** whisper.cpp on the server makes SRT, VTT, JSON and TXT files, attached as `podcast:transcript`; model download and choice in Site settings; per-show "transcribe new uploads" and language; a button on each episode. CPU-only, roughly 1 to 3 times real time depending on the model; Small wants about 1 GB of RAM and 4 or more cores (8 vCPUs and 16 GB is comfortable for Medium). Word timestamps for tier 4 come next
 - [ ] **Tier 4: Edits that cut.** A shared time map so that when audio is cut, chapters, transcripts and soundbites move with it. Then silence trimming, and filler-word removal ("um", "uh") using word timestamps from tier 3 (optional, per show)
 - [ ] **Tier 5: Transcript extras.** AI chapters, show-note drafts and possibly speaker labels built from the show's own transcript (no Auphonic needed), for the podcaster to review before saving
 - [ ] **Tier 6: Multitrack.** Several files per episode, per-track cleanup, ducking and mixing. The largest change, since uploads are single-file today
@@ -67,6 +67,7 @@ PodSovereign doesn't stream today. Live shows point at an outside stream (Icecas
 - [ ] Publish a prebuilt app image on GitHub Container Registry, so installs and updates skip the local build (seconds instead of minutes)
 
 ## Recently completed
+- Transcripts made on your own server with whisper (tier 3): SRT, WebVTT, JSON and text files, per-show automatic mode, a model picker with downloads, and a button on each episode
 - Audio processing on your own server, tiers 1 and 2: presets (Loudness only, Voice clean, Studio voice, Custom), AI noise removal with RNNoise, adaptive leveling, a choice of four constant-bitrate MP3 outputs, the artwork embedded as the cover, loudness reported before and after
 - The dashboard in tabs: episode editor, show details, show settings and site settings each have a tab per section (arrow keys, Home and End work; the page remembers the tab)
 - Episodes without their own people carry the show's people in the feed, so every episode lists the hosts; an episode that lists its own people keeps only those

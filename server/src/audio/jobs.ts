@@ -5,6 +5,7 @@
  * ends 'done' or 'failed'. The original upload is kept for reprocessing.
  */
 import { randomBytes } from 'node:crypto';
+import { exclusive } from './lock.js';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { purgeMedia } from '../cdn/purge.js';
@@ -42,7 +43,11 @@ interface LocalJob {
 }
 
 /** Process one queued job. Returns false when nothing was waiting. */
-export async function runNextLocalJob(db: Db, config: Config, log?: (m: string) => void): Promise<boolean> {
+export function runNextLocalJob(db: Db, config: Config, log?: (m: string) => void): Promise<boolean> {
+  return exclusive(() => claimAndRun(db, config, log));
+}
+
+async function claimAndRun(db: Db, config: Config, log?: (m: string) => void): Promise<boolean> {
   const j = await maybeOne<LocalJob>(
     db,
     `UPDATE auphonic_jobs SET status = 'processing', status_string = 'Starting', progress = 0, updated_at = now()
