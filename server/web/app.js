@@ -2244,7 +2244,10 @@ async function viewEpisode(p, canEdit, episodeId) {
   const showInfo = await api('GET', `/api/podcasts/${p.id}/details`);
   // Auphonic processing for this show (editors only).
   const auph = canEdit ? await api('GET', `/api/podcasts/${p.id}/auphonic`).catch(() => null) : null;
-  const auphOn = !!(auph?.configured && auph.settings.enabled && auph.settings.preset);
+  const isLocal = auph?.settings?.provider === 'local';
+  const who = isLocal ? 'this server' : 'Auphonic';
+  const auphOn = !!(auph?.settings?.enabled && (isLocal ? auph.local?.available : auph.configured && auph.settings.preset));
+  const LOCAL_PRESETS = { loudness: 'Loudness only', voice: 'Voice clean', custom: 'Custom' };
 
   const unsaved = new Set(); // uploads not yet saved into the episode
   let dirty = false;
@@ -2347,9 +2350,10 @@ async function viewEpisode(p, canEdit, episodeId) {
     const running = processing && ['starting', 'processing', 'importing'].includes(processing.status);
     const parts = [];
     if (processNew) {
-      parts.push(h('label', { class: 'check' }, processCb, h('span', null, `Process with Auphonic before publishing (preset: ${auph.settings.presetName})`,
-        h('span', { class: 'hint' }, auph.settings.transcripts ? ' Transcripts are made too.' : ''))));
-      if (processCb.checked) {
+      parts.push(h('label', { class: 'check' }, processCb, h('span', null,
+        isLocal ? `Process the audio on this server before publishing (${LOCAL_PRESETS[auph.settings.localPreset]})` : `Process with Auphonic before publishing (preset: ${auph.settings.presetName})`,
+        h('span', { class: 'hint' }, !isLocal && auph.settings.transcripts ? ' Transcripts are made too.' : ''))));
+      if (processCb.checked && !isLocal) {
         parts.push(h('div', { class: 'process-options' },
           h('div', { class: 'row' }, field('Chapters', procChapters, 'Auphonic’s chapters replace the ones in the editor.')),
           h('label', { class: 'check' }, procNotes, 'Let Auphonic write show notes'),
@@ -2357,10 +2361,14 @@ async function viewEpisode(p, canEdit, episodeId) {
       }
     }
     if (processing) {
+      const local = processing.provider === 'local';
+      const lufs = (n) => (typeof n === 'number' ? n.toFixed(1) : null);
+      const loud = local && processing.result && lufs(processing.result.outputLufs) ? ` Loudness ${lufs(processing.result.inputLufs)} → ${lufs(processing.result.outputLufs)} LUFS.` : '';
+      const stage = local ? (processing.status === 'starting' ? 'waiting its turn' : `${processing.stage ?? 'working'}${processing.progress ? ` ${processing.progress}%` : ''}`) : processing.stage;
       parts.push(h('p', { class: 'hint' },
-        running ? h('span', { class: 'light warn' }, `Processing with Auphonic${processing.stage ? ` (${processing.stage})` : ''}…${processing.publishWhenDone ? ' It publishes when finished.' : ''}`)
-          : processing.status === 'done' ? h('span', { class: 'light on' }, `Processed with Auphonic ${fmtDate(processing.finishedAt, true)}`)
-            : h('span', { class: 'light bad' }, `Auphonic processing didn’t finish: ${processing.error}`)));
+        running ? h('span', { class: 'light warn' }, `Processing ${local ? 'on this server' : 'with Auphonic'}${stage ? ` (${stage})` : ''}…${processing.publishWhenDone ? ' It publishes when finished.' : ''}`)
+          : processing.status === 'done' ? h('span', { class: 'light on' }, `Processed ${local ? 'on this server' : 'with Auphonic'} ${fmtDate(processing.finishedAt, true)}.${loud}`)
+            : h('span', { class: 'light bad' }, `${local ? 'Audio' : 'Auphonic'} processing didn’t finish: ${processing.error}`)));
     }
     const notes = processing?.status === 'done' && processing.shownotes && !processing.shownotesApplied ? processing.shownotes : null;
     if (notes && (notes.long || notes.brief)) {
@@ -2388,18 +2396,18 @@ async function viewEpisode(p, canEdit, episodeId) {
       parts.push(h('div', { class: 'actions', style: 'margin-top:4px' }, h('button', {
         type: 'button',
         onclick: async () => {
-          if (!confirm('Process this episode’s original audio with Auphonic again? It uses Auphonic credits. The current audio stays until the new file is ready.')) return;
+          if (!confirm(isLocal ? 'Process this episode’s original audio on this server again? The current audio stays until the new file is ready.' : 'Process this episode’s original audio with Auphonic again? It uses Auphonic credits. The current audio stays until the new file is ready.')) return;
           try {
             const r = await api('POST', `/api/podcasts/${p.id}/episodes/${ep.id}/process`, { reprocess: true });
             processing = r.processing;
             drawProcess();
             pollProcess();
-            toast('Sent to Auphonic');
+            toast(isLocal ? 'Queued' : 'Sent to Auphonic');
           } catch (e) {
             toast(e.message);
           }
         },
-      }, 'Reprocess with Auphonic')));
+      }, `Reprocess ${isLocal ? 'on this server' : 'with Auphonic'}`)));
     }
     processBox.replaceChildren(...parts);
   }
@@ -2756,11 +2764,11 @@ async function viewEpisode(p, canEdit, episodeId) {
           if (sendIt) {
             try {
               await api('POST', `/api/podcasts/${p.id}/episodes/${e.id}/process`, { mediaId: enclosure.mediaId, publish: intent, chapters: procChapters.value, shownotes: procNotes.checked });
-              toast(intent ? 'Sent to Auphonic. It publishes when processing finishes.' : 'Sent to Auphonic');
+              toast(intent ? `${isLocal ? 'Queued for processing' : 'Sent to Auphonic'}. It publishes when processing finishes.` : isLocal ? 'Queued for processing' : 'Sent to Auphonic');
             } catch (pe) {
               // Auphonic didn't take it: keep the upload as the episode's audio (still a draft) so nothing is lost.
               await api('PATCH', `/api/podcasts/${p.id}/episodes/${e.id}`, { enclosure: { mediaId: enclosure.mediaId } });
-              state.flash = `Auphonic didn’t take this episode: ${pe.message} It’s saved as a draft with the unprocessed audio. Fix the problem, then use “Reprocess with Auphonic”.`;
+              state.flash = `${isLocal ? 'Processing' : 'Auphonic'} didn’t take this episode: ${pe.message} It’s saved as a draft with the unprocessed audio. Fix the problem, then use “Reprocess ${isLocal ? 'on this server' : 'with Auphonic'}”.`;
             }
           }
           dirty = false;
@@ -3846,23 +3854,74 @@ async function auphonicShowPanel(p, canEdit) {
   const panel = h('section', { class: 'panel' });
   const draw = async () => {
     const a = await api('GET', `/api/podcasts/${p.id}/auphonic?presets=1`);
-    const head = [h('h2', null, 'Auphonic processing'),
-      h('p', { class: 'muted' }, 'Run new uploads through Auphonic before they’re published. Noise reduction, loudness and everything else come from your Auphonic preset; PodSovereign fills in the episode title, episode number (track), author (artist), podcast name (album), owner (publisher), the current year, the episode art and chapters. The processed MP3 (128 kbps stereo) and transcripts (SRT, VTT, TXT and JSON) come back into the episode. The original upload is kept, so you can reprocess.')];
-    if (!a.configured) {
-      panel.replaceChildren(...head, h('p', { class: 'hint' }, state.me.isAdmin ? ['Add your Auphonic API key in ', h('a', { href: '#/site' }, 'Site settings'), ' first.'] : 'An administrator adds the Auphonic API key in Site settings first.'));
-      return;
-    }
-    const enabled = h('input', { type: 'checkbox', role: 'switch', checked: a.settings.enabled, disabled: !canEdit });
+    const st = a.settings;
+    const head = [h('h2', null, 'Audio processing'),
+      h('p', { class: 'muted' }, 'Clean up and level new uploads before they’re published, on this server or with Auphonic.')];
+    const mode = h('select', { disabled: !canEdit },
+      h('option', { value: 'off' }, 'Off'),
+      h('option', { value: 'local' }, 'On this server'),
+      h('option', { value: 'auphonic' }, 'With Auphonic'));
+    mode.value = st.enabled ? st.provider : 'off';
+    const sections = h('div');
+    // ── on this server
+    const lp = h('select', { disabled: !canEdit },
+      h('option', { value: 'loudness' }, 'Loudness only'),
+      h('option', { value: 'voice' }, 'Voice clean (recommended)'),
+      h('option', { value: 'custom' }, 'Custom'));
+    lp.value = st.localPreset;
+    const lo = st.localOptions;
+    const target = h('input', { type: 'text', inputmode: 'decimal', value: lo.loudness === 'auto' ? 'auto' : String(lo.loudness), disabled: !canEdit, style: 'max-width:120px' });
+    const noise = h('select', { disabled: !canEdit }, h('option', { value: 'off' }, 'Off'), h('option', { value: 'light' }, 'Light'), h('option', { value: 'strong' }, 'Strong'));
+    noise.value = lo.noise;
+    const leveling = h('select', { disabled: !canEdit }, h('option', { value: 'off' }, 'Off'), h('option', { value: 'gentle' }, 'Gentle'), h('option', { value: 'strong' }, 'Strong'));
+    leveling.value = lo.leveling;
+    const rumble = h('input', { type: 'checkbox', checked: lo.rumble, disabled: !canEdit });
+    const deess = h('input', { type: 'checkbox', checked: lo.deess, disabled: !canEdit });
+    const DESC = {
+      loudness: 'Sets the volume to the podcast standard (-16 LUFS stereo, -19 mono) and nothing else.',
+      voice: 'Cuts low rumble, reduces background noise, softens harsh “s” sounds, evens out loud and quiet parts, then sets the volume.',
+      custom: 'Choose each step yourself.',
+    };
+    const lpHint = h('p', { class: 'hint' });
+    const customBox = h('div', { class: 'fields-grid', style: 'margin-top:8px' },
+      field('Loudness target', target, '“auto” is -16 LUFS for stereo and -19 for mono. Or type a number from -30 to -10.'),
+      field('Noise reduction', noise),
+      field('Leveling', leveling, 'Evens out loud and quiet parts.'),
+      h('div', null, h('label', { class: 'check' }, rumble, 'Cut low rumble'), h('label', { class: 'check' }, deess, 'Soften harsh “s” sounds')));
+    const localBox = h('div', null,
+      a.local?.available ? null : h('p', { class: 'warn-note' }, 'ffmpeg isn’t installed on this server. Update PodSovereign (Site settings) to add it, then come back here.'),
+      h('div', { class: 'fields-grid' }, field('Preset', lp)), lpHint, customBox,
+      h('p', { class: 'hint' }, 'Your audio never leaves this server. Nothing is cut, so chapters and transcripts stay in time. The original upload is kept, and each episode has a Reprocess button. Jobs run one at a time, so a long episode can take a few minutes.'));
+    // ── Auphonic
     const preset = h('select', { disabled: !canEdit }, h('option', { value: '' }, 'Choose a preset'), a.presets.map((x) => h('option', { value: x.uuid }, x.name)));
-    preset.value = a.settings.preset ?? '';
-    if (a.settings.preset && !a.presets.some((x) => x.uuid === a.settings.preset)) preset.append(h('option', { value: a.settings.preset }, a.settings.presetName ?? a.settings.preset));
-    preset.value = a.settings.preset ?? '';
-    const transcripts = h('input', { type: 'checkbox', checked: a.settings.transcripts, disabled: !canEdit });
+    if (st.preset && !a.presets.some((x) => x.uuid === st.preset)) preset.append(h('option', { value: st.preset }, st.presetName ?? st.preset));
+    preset.value = st.preset ?? '';
+    const transcripts = h('input', { type: 'checkbox', checked: st.transcripts, disabled: !canEdit });
     const chapters = h('select', { disabled: !canEdit },
       h('option', { value: 'ours' }, 'From the episode’s chapter editor'),
       h('option', { value: 'auphonic' }, 'Let Auphonic create them'));
-    chapters.value = a.settings.chapters;
-    const shownotes = h('input', { type: 'checkbox', checked: a.settings.shownotes, disabled: !canEdit });
+    chapters.value = st.chapters;
+    const shownotes = h('input', { type: 'checkbox', checked: st.shownotes, disabled: !canEdit });
+    const auphBox = !a.configured
+      ? h('p', { class: 'hint' }, state.me.isAdmin ? ['Add your Auphonic API key in ', h('a', { href: '#/site' }, 'Site settings'), ' first.'] : 'An administrator adds the Auphonic API key in Site settings first.')
+      : h('div', null,
+        h('p', { class: 'muted' }, 'Noise reduction, loudness and everything else come from your Auphonic preset; PodSovereign fills in the episode title, episode number (track), author (artist), podcast name (album), publisher and year.'),
+        h('div', { class: 'fields-grid' }, field('Preset', preset, 'Your presets in Auphonic. Episode details sent from here replace the preset’s own title, artist and so on.')),
+        h('label', { class: 'check' }, transcripts, 'Make transcripts (uses Auphonic’s speech recognition)'),
+        h('div', { class: 'fields-grid', style: 'margin-top:12px' }, field('Chapters', chapters, 'The chapter editor holds chapters you type, import from a .txt or .json file, or read from the MP3. Auphonic’s are made from the speech.')),
+        h('label', { class: 'check' }, shownotes, 'Let Auphonic write show notes'),
+        h('p', { class: 'hint' }, 'Auphonic’s automatic chapters and show notes need a paid Auphonic plan and use its speech recognition. Its show notes fill an empty description; if the episode already has one, they wait in the editor for you to use or ignore.'),
+        a.error ? h('p', { class: 'warn-note' }, a.error) : null);
+    const show = () => {
+      lpHint.textContent = DESC[lp.value];
+      customBox.hidden = lp.value !== 'custom';
+      localBox.hidden = mode.value !== 'local';
+      auphBox.hidden = mode.value !== 'auphonic';
+    };
+    mode.onchange = show;
+    lp.onchange = show;
+    sections.append(localBox, auphBox);
+    show();
     const err = formError();
     const form = h('form', {
       onsubmit: (ev) => {
@@ -3870,27 +3929,34 @@ async function auphonicShowPanel(p, canEdit) {
         err.hidden = true;
         busy(form, async () => {
           try {
-            await api('PUT', `/api/podcasts/${p.id}/auphonic`, { enabled: enabled.checked, preset: preset.value || null, transcripts: transcripts.checked, chapters: chapters.value, shownotes: shownotes.checked });
-            toast('Auphonic settings saved');
+            const body = { enabled: mode.value !== 'off' };
+            if (mode.value === 'local') {
+              const t = target.value.trim().toLowerCase();
+              body.provider = 'local';
+              body.localPreset = lp.value;
+              if (lp.value === 'custom') {
+                body.localOptions = { loudness: t === 'auto' || t === '' ? 'auto' : Number(t), noise: noise.value, leveling: leveling.value, rumble: rumble.checked, deess: deess.checked };
+                if (body.localOptions.loudness !== 'auto' && !Number.isFinite(body.localOptions.loudness)) throw new Error('The loudness target is “auto” or a number such as -16');
+              }
+            } else if (mode.value === 'auphonic') {
+              body.provider = 'auphonic';
+              if (a.configured) Object.assign(body, { preset: preset.value || null, transcripts: transcripts.checked, chapters: chapters.value, shownotes: shownotes.checked });
+            }
+            await api('PUT', `/api/podcasts/${p.id}/auphonic`, body);
+            toast('Audio processing settings saved');
           } catch (e) {
             showError(err, e);
           }
         });
       },
     },
-    h('label', { class: 'switch', style: 'margin:4px 0 12px' }, enabled, 'Process new uploads for this show'),
-    h('div', { class: 'fields-grid' }, field('Preset', preset, 'Your presets in Auphonic. Episode details sent from here replace the preset’s own title, artist and so on.')),
-    h('label', { class: 'check' }, transcripts, 'Make transcripts (uses Auphonic’s speech recognition)'),
-    h('div', { class: 'fields-grid', style: 'margin-top:12px' }, field('Chapters', chapters, 'The chapter editor holds chapters you type, import from a .txt or .json file, or read from the MP3. Auphonic’s are made from the speech.')),
-    h('label', { class: 'check' }, shownotes, 'Let Auphonic write show notes'),
-    h('p', { class: 'hint' }, 'Auphonic’s automatic chapters and show notes need a paid Auphonic plan and use its speech recognition. Its show notes fill an empty description; if the episode already has one, they wait in the editor for you to use or ignore. These are defaults: each upload can change them.'),
-    a.error ? h('p', { class: 'warn-note' }, a.error) : null,
-    err,
-    canEdit ? h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save Auphonic settings')) : null);
+    h('div', { class: 'fields-grid' }, field('Process new uploads', mode, 'Applies to uploads from now on. Episodes already published stay as they are until you reprocess them.')),
+    sections, err,
+    canEdit ? h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save audio processing')) : null);
     panel.replaceChildren(...head, form);
   };
-  panel.append(h('h2', null, 'Auphonic processing'), h('p', { class: 'hint' }, 'Loading…'));
-  draw().catch((e) => panel.replaceChildren(h('h2', null, 'Auphonic processing'), h('p', { class: 'error' }, e.message)));
+  panel.append(h('h2', null, 'Audio processing'), h('p', { class: 'hint' }, 'Loading…'));
+  draw().catch((e) => panel.replaceChildren(h('h2', null, 'Audio processing'), h('p', { class: 'error' }, e.message)));
   return panel;
 }
 
@@ -3951,7 +4017,7 @@ async function tabSettings(p, canEdit, reload) {
   const parts = [
     ['podping', 'Podping', await tabPodping(p, canEdit, reload)],
     ['rebuild', 'Website rebuild', await siteBuildPanel(p, canEdit)],
-    ['auphonic', 'Auphonic', await auphonicShowPanel(p, canEdit)],
+    ['auphonic', 'Audio processing', await auphonicShowPanel(p, canEdit)],
     ['podchapters', 'AI chapters', await podchaptersShowPanel(p, canEdit)],
     ['prefixes', 'Stats prefixes', await tabPrefixes(p, canEdit, reload)],
     ['team', 'Team', await tabTeam(p, canEdit, reload)],
@@ -4317,6 +4383,7 @@ async function viewSite() {
     ['verify', 'Ownership verification', verifyPanel(s)],
     ['backups', 'Backups', backupsPanel(backups)],
     ['op3', 'OP3 stats', op3Panel(s)],
+    ['audio', 'Audio processing', audioSitePanel()],
     ['auphonic', 'Auphonic', auphonicSitePanel(s)],
     ['podchapters', 'PodChapters', podchaptersSitePanel(s)],
     ['gemini', 'Gemini', geminiSitePanel(s)],
@@ -4656,6 +4723,20 @@ function backupsPanel(b) {
 }
 
 // ───────────── Auphonic key ─────────────
+
+function audioSitePanel() {
+  const panel = h('section', { class: 'panel' }, h('h2', null, 'Audio processing'), h('p', { class: 'hint' }, 'Checking…'));
+  api('GET', '/api/admin/site/audio').then((a) => {
+    panel.replaceChildren(
+      h('h2', null, 'Audio processing'),
+      h('p', { class: 'muted' }, 'Shows can clean up and level new uploads on this server with ffmpeg, so audio never leaves your machine. Turn it on per show under the show’s Settings → Audio processing.'),
+      h('p', null, a.ffmpeg.ok ? h('span', { class: 'light on' }, `ffmpeg ${a.ffmpeg.version ?? ''} is installed`) : h('span', { class: 'light bad' }, 'ffmpeg isn’t installed')),
+      ...(a.ffmpeg.ok ? [] : [h('p', { class: 'hint' }, 'Run Update now to get an image that includes ffmpeg.')]),
+      h('p', { class: 'hint' }, a.queued ? `${a.queued} ${a.queued === 1 ? 'job is' : 'jobs are'} waiting or running. They run one at a time.` : 'No jobs waiting.'),
+      h('p', { class: 'hint' }, 'A 4-core, 8 GB server handles this comfortably. An hour of audio takes a minute or two.'));
+  }).catch((e) => panel.replaceChildren(h('h2', null, 'Audio processing'), h('p', { class: 'error' }, e.message)));
+  return panel;
+}
 
 function auphonicSitePanel(s) {
   const err = formError();

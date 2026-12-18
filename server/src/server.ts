@@ -13,6 +13,7 @@ import { cleanupUploads, resumeUploads } from './media/uploads.js';
 import { startBackupWorker } from './backup/backups.js';
 import { startOp3Worker } from './stats/op3.js';
 import { startAuphonicWorker } from './auphonic/auphonic.js';
+import { startLocalAudioWorker } from './audio/jobs.js';
 import { startRedirectWorker } from './http/redirect-check.js';
 import { startPodpingWorker } from './podping/podping.js';
 import { encryptStoredSecrets, loadSecretKey } from './crypto/secrets.js';
@@ -36,6 +37,7 @@ async function main() {
   const op3 = startOp3Worker({ db, config, log });
   // Auphonic productions are checked each minute in case a callback doesn't arrive.
   const auphonic = startAuphonicWorker({ db, config, log });
+  const localAudio = startLocalAudioWorker({ db, config, log });
   // Old feeds confirmed to redirect here are re-checked weekly.
   const redirects = startRedirectWorker({ db, config, log });
   void resumeUploads(db, config, log).catch((e) => log(`resume uploads: ${e.message}`));
@@ -54,6 +56,7 @@ async function main() {
     backups.stop();
     op3.stop();
     auphonic.stop();
+    localAudio.stop();
     redirects.stop();
     await worker?.stop();
     await podping.stop();

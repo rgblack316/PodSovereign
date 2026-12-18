@@ -95,7 +95,7 @@ test('per-show settings: a preset from the account, transcripts on or off', asyn
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { enabled: true })).status, 400, 'needs a preset');
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { enabled: true, preset: 'nope' })).status, 400);
   r = await req('PUT', `/api/podcasts/${show}/auphonic`, { enabled: true, preset: 'preset-podcast' });
-  assert.deepEqual(r.json.settings, { enabled: true, preset: 'preset-podcast', presetName: 'Podcast -16 LUFS', transcripts: true, chapters: 'ours', shownotes: false });
+  assert.deepEqual(r.json.settings, { enabled: true, preset: 'preset-podcast', presetName: 'Podcast -16 LUFS', transcripts: true, chapters: 'ours', shownotes: false, provider: 'auphonic', localPreset: 'voice', localOptions: { loudness: 'auto', noise: 'light', leveling: 'gentle', rumble: true, deess: true } });
   assert.equal((await req('PUT', `/api/podcasts/${show}/auphonic`, { chapters: 'robots' })).status, 400);
 });
 

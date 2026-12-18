@@ -50,6 +50,7 @@ import { checkForUpdate, requestUpdate, updateState, UpdateError } from '../upda
 import { GeminiError, testGemini } from '../chapters-ai/gemini.js';
 import { enabledProviders, isConfigured, makeChapters, providerMenu, saveEnabledProviders, type ProviderId } from '../chapters-ai/index.js';
 import { PodChaptersError, saveShowSettings as savePodChaptersSettings, showSettings as podChaptersSettings, testPodChaptersKey } from '../podchapters/podchapters.js';
+import { ffmpegStatus } from '../audio/local.js';
 import { applyShownotes, handleWebhook, isRunning, latestJob, listPresets, processingView, saveShowSettings, setPublishIntent, showSettings, startProcessing, testAuphonicKey, AuphonicError } from '../auphonic/auphonic.js';
 import { chaptersFromAudio, getChapters, isWritingMp3, saveChapters, startMp3ChapterWrite } from '../publish/chapters.js';
 import { Op3Error, op3Daily, op3State, requestOp3Refresh, testOp3Token } from '../stats/op3.js';
@@ -539,7 +540,7 @@ export function createApp(deps: AppDeps) {
         error = (e as Error).message;
       }
     }
-    sendJson(ctx.res, 200, { configured: !!config.auphonicKey, settings, presets, error });
+    sendJson(ctx.res, 200, { configured: !!config.auphonicKey, settings, presets, error, local: { available: (await ffmpegStatus()).ok } });
   });
 
   router.put('/api/podcasts/:id/auphonic', async (ctx) => {
@@ -574,6 +575,13 @@ export function createApp(deps: AppDeps) {
   router.get('/api/podcasts/:id/episodes/:episodeId/process', async (ctx) => {
     await requirePodcast(ctx, 'viewer');
     sendJson(ctx.res, 200, { processing: await processingView(db, ctx.params.episodeId!) });
+  });
+
+  router.get('/api/admin/site/audio', async (ctx) => {
+    await requireAdmin(ctx);
+    const f = await ffmpegStatus(true);
+    const running = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM auphonic_jobs WHERE provider = 'local' AND status IN ('starting', 'processing', 'importing')`);
+    sendJson(ctx.res, 200, { ffmpeg: f, queued: Number(running.rows[0]?.n ?? 0) });
   });
 
   router.post('/api/admin/site/test-auphonic', async (ctx) => {
