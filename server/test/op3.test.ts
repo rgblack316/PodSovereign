@@ -1,3 +1,4 @@
+import { marketName, stateName } from '../src/stats/dma.js';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -350,4 +351,13 @@ test('US downloads are counted by state and market (DMA); other countries are no
   await db.query(`UPDATE podcasts SET op3_history_at = NULL WHERE id = $1`, [id]);
   await syncOp3Daily(db, cfg(), id, { now: new Date(now.getTime() + 120_000), pageSize: 100 });
   assert.equal((await admin.get(`/api/podcasts/${id}/op3/daily?days=30`)).json.usTotal, 9);
+});
+
+test('market and state names', () => {
+  assert.equal(marketName('564'), 'Charleston-Huntington');
+  assert.equal(marketName('839'), 'Las Vegas');
+  assert.equal(marketName('12'), 'Market 12');
+  assert.equal(marketName(''), 'Unknown market');
+  assert.equal(stateName('WV'), 'West Virginia');
+  assert.equal(stateName('ZZ'), 'ZZ');
 });
