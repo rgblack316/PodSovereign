@@ -10,6 +10,7 @@
  * Each part (totals, episodes, apps, daily records) is fetched and saved on
  * its own, so one slow OP3 query doesn't hold up or break the others.
  */
+import { marketName, stateName } from './dma.js';
 import type { Config } from '../config.js';
 import { maybeOne, type Db, type Queryable } from '../db/db.js';
 import { feedPath } from '../urls.js';
@@ -454,7 +455,7 @@ const utcDay = (t: number) => new Date(Math.floor(t / DAY_MS) * DAY_MS);
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const nextIsoDay = (day: string) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS));
 
-interface DownloadRow { time?: string; countryCode?: string | null; episodeId?: string | null; url?: string | null }
+interface DownloadRow { time?: string; countryCode?: string | null; regionCode?: string | null; metroCode?: string | number | null; episodeId?: string | null; url?: string | null }
 interface DownloadsPage { rows?: DownloadRow[]; count?: number; continuationToken?: string | null }
 
 /**
@@ -490,12 +491,19 @@ async function readRecords(db: Db, config: Config, a: {
     const r = await op3Get<DownloadsPage>(config, a.token, `/downloads/show/${a.showUuid}`, params, { timeoutMs: op3Timeouts.page, retries: 1 });
     const rows = r.body?.rows ?? [];
     const counts = new Map<string, number>();
+    const us = new Map<string, number>(); // day|state|market → downloads, US only
     const hours = new Map<string, number>(); // episode|hour → downloads
     const urls = new Map<string, string>(); // episode → an address it was downloaded from
     for (const d of rows) {
       if (!d.time) continue;
       const key = `${d.time.slice(0, 10)}|${(d.countryCode ?? '').toUpperCase().slice(0, 2)}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (key.endsWith('|US')) {
+        const region = /^[A-Za-z]{2}$/.test(String(d.regionCode ?? '')) ? String(d.regionCode).toUpperCase() : '';
+        const metro = /^\d{3}$/.test(String(d.metroCode ?? '')) ? String(d.metroCode) : '';
+        const uk = `${d.time.slice(0, 10)}|${region}|${metro}`;
+        us.set(uk, (us.get(uk) ?? 0) + 1);
+      }
       if (d.episodeId && /^[0-9a-f]{16,128}$/i.test(d.episodeId)) {
         const hk = `${d.episodeId}|${d.time.slice(0, 13)}:00:00Z`;
         hours.set(hk, (hours.get(hk) ?? 0) + 1);
@@ -510,6 +518,7 @@ async function readRecords(db: Db, config: Config, a: {
     await db.tx(async (q) => {
       if (clearTo > cleared) {
         await q.query(`DELETE FROM op3_daily WHERE podcast_id = $1 AND day > $2 AND day <= $3`, [a.podcastId, cleared, clearTo]);
+        await q.query(`DELETE FROM op3_daily_us WHERE podcast_id = $1 AND day > $2 AND day <= $3`, [a.podcastId, cleared, clearTo]);
         await q.query(`DELETE FROM op3_episode_hours WHERE podcast_id = $1 AND hour >= $2::timestamptz AND hour < $3::timestamptz`,
           [a.podcastId, `${nextIsoDay(cleared)}T00:00:00Z`, `${nextIsoDay(clearTo)}T00:00:00Z`]);
       }
@@ -545,6 +554,20 @@ async function readRecords(db: Db, config: Config, a: {
         await q.query(
           `INSERT INTO op3_daily (podcast_id, day, country, downloads) VALUES ${tuples.join(', ')}
            ON CONFLICT (podcast_id, day, country) DO UPDATE SET downloads = op3_daily.downloads + EXCLUDED.downloads`,
+          vals,
+        );
+      }
+      const usEntries = [...us];
+      for (let i = 0; i < usEntries.length; i += 500) {
+        const vals: unknown[] = [a.podcastId];
+        const tuples = usEntries.slice(i, i + 500).map(([k, n]) => {
+          const [day, region, metro] = k.split('|');
+          vals.push(day, region, metro, n);
+          return `($1, $${vals.length - 3}, $${vals.length - 2}, $${vals.length - 1}, $${vals.length})`;
+        });
+        await q.query(
+          `INSERT INTO op3_daily_us (podcast_id, day, region, metro, downloads) VALUES ${tuples.join(', ')}
+           ON CONFLICT (podcast_id, day, region, metro) DO UPDATE SET downloads = op3_daily_us.downloads + EXCLUDED.downloads`,
           vals,
         );
       }
@@ -625,6 +648,10 @@ export async function syncOp3Daily(db: Db, config: Config, podcastId: string, op
 export interface Op3Daily {
   days: { day: string; downloads: number }[];
   countries: { code: string; downloads: number }[];
+  /** US downloads by market (Nielsen DMA) and by state; a code of '' is unknown. */
+  markets: { code: string; name: string; downloads: number }[];
+  states: { code: string; name: string; downloads: number }[];
+  usTotal: number;
   total: number;
   from: string;
   to: string;
@@ -658,6 +685,12 @@ export async function op3Daily(db: Db, config: Config, podcastId: string, days: 
     `SELECT country AS code, sum(downloads)::int AS n FROM op3_daily WHERE podcast_id = $1 AND day >= $2 GROUP BY country ORDER BY n DESC`,
     [podcastId, isoDay(fromDay)],
   );
+  const usRows = async (col: 'metro' | 'region') =>
+    (await db.query<{ code: string; n: number }>(
+      `SELECT ${col} AS code, sum(downloads)::int AS n FROM op3_daily_us WHERE podcast_id = $1 AND day >= $2 GROUP BY ${col} ORDER BY (${col} = ''), n DESC, ${col}`,
+      [podcastId, isoDay(fromDay)])).rows;
+  const marketRows = await usRows('metro');
+  const stateRows = await usRows('region');
   const map = new Map(byDay.map((r) => [r.day, r.n]));
   const list: Op3Daily['days'] = [];
   for (let t = fromDay.getTime(); t <= now; t += DAY_MS) {
@@ -667,6 +700,9 @@ export async function op3Daily(db: Db, config: Config, podcastId: string, days: 
   return {
     days: list,
     countries: byCountry.map((r) => ({ code: r.code, downloads: r.n })),
+    markets: marketRows.map((r) => ({ code: r.code, name: marketName(r.code), downloads: r.n })),
+    states: stateRows.map((r) => ({ code: r.code, name: stateName(r.code), downloads: r.n })),
+    usTotal: marketRows.reduce((a, r) => a + r.n, 0),
     total: list.reduce((a, d) => a + d.downloads, 0),
     from: isoDay(fromDay),
     to: isoDay(new Date(now)),

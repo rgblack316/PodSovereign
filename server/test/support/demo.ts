@@ -130,7 +130,8 @@ for (let n = 365; n >= 0; n--) {
   const count = Math.round(20 + (365 - n) / 12 + (d.getUTCDay() === 1 ? 25 : 0) + Math.random() * 10);
   for (let i = 0; i < count; i++) {
     const r = Math.random();
-    op3.downloads.push({ time: new Date(d.getTime() - (count - i) * 1000).toISOString(), countryCode: r < 0.6 ? 'US' : r < 0.75 ? 'GB' : r < 0.85 ? 'CA' : r < 0.92 ? 'AU' : r < 0.97 ? 'DE' : null });
+    const usArea = [['WV', '564'], ['WV', '598'], ['OH', '535'], ['NY', '501'], ['VA', '511'], ['PA', '508'], ['KY', '541'], ['TX', '623'], ['CA', '803'], ['GA', '524'], ['FL', '534'], ['WV', '559'], ['NC', '517'], ['IL', '602'], ['WA', '819']][Math.floor(Math.random() ** 2 * 15)]!;
+    op3.downloads.push({ ...(r < 0.6 ? { regionCode: usArea[0], metroCode: Math.random() < 0.9 ? usArea[1] : null } : {}), time: new Date(d.getTime() - (count - i) * 1000).toISOString(), countryCode: r < 0.6 ? 'US' : r < 0.75 ? 'GB' : r < 0.85 ? 'CA' : r < 0.92 ? 'AU' : r < 0.97 ? 'DE' : null });
   }
 }
 op3.downloads.sort((a, b) => a.time.localeCompare(b.time));

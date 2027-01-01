@@ -115,7 +115,7 @@ test('originals of processed episodes are deleted after the site’s days; the e
   assert.ok(before.due.bytes > 0);
   const ep = (await req('GET', `/api/podcasts/${show}/episodes/${a!.episode_id}`)).json.episode;
   const orig = await db.query(`SELECT public_path FROM media_files WHERE id = (SELECT original_media_id FROM auphonic_jobs WHERE episode_id = $1 ORDER BY created_at DESC LIMIT 1)`, [a!.episode_id]);
-  const origFile = path.join(mediaDir, orig.rows[0]!.public_path);
+  const origFile = path.join(mediaDir, String(orig.rows[0]!.public_path));
   assert.ok(existsSync(origFile));
 
   const run = await req('POST', '/api/admin/site/cleanup/run');

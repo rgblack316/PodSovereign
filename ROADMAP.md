@@ -67,6 +67,7 @@ PodSovereign doesn't stream today. Live shows point at an outside stream (Icecas
 - [ ] Publish a prebuilt app image on GitHub Container Registry, so installs and updates skip the local build (seconds instead of minutes)
 
 ## Recently completed
+- OP3 Stats: US downloads by market (Nielsen DMA) and by state, from the region and metro codes on OP3's download records (shown once a show has 50 or more US downloads in the range)
 - Free up storage: delete the kept originals of processed episodes after a number of days (off by default; site setting with a per-show override, a preview, and Delete now)
 - Transcripts made on your own server with whisper (tier 3): SRT, WebVTT, JSON and text files, per-show automatic mode, a model picker with downloads, and a button on each episode
 - Audio processing on your own server, tiers 1 and 2: presets (Loudness only, Voice clean, Studio voice, Custom), AI noise removal with RNNoise, adaptive leveling, a choice of four constant-bitrate MP3 outputs, the artwork embedded as the cover, loudness reported before and after

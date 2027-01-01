@@ -8,7 +8,7 @@ export interface FakeOp3 {
   /** podcast:guid values the fake knows (all map to `uuid`). */
   guids: Set<string>;
   /** Download records served by /downloads/show (kept sorted by time). */
-  downloads: { time: string; countryCode: string | null; episodeId?: string; url?: string }[];
+  downloads: { time: string; countryCode: string | null; regionCode?: string | null; metroCode?: string | number | null; episodeId?: string; url?: string }[];
   /** The show's episode list (GET /shows/{id}?episodes=include). */
   showEpisodes: { id: string; title: string; pubdate: string }[];
   /** Rows for /queries/episode-download-counts (defaults to two sample episodes). */
@@ -69,7 +69,7 @@ export async function startFakeOp3(opts: { token: string; uuid: string; title?: 
         return (start === null || t >= start) && (after === null || t > after) && (end === null || t < end);
       });
       const offset = q.get('continuationToken') ? Number(q.get('continuationToken')) : 0;
-      const rows = all.slice(offset, offset + limit).map((d) => ({ time: d.time, showUuid: opts.uuid, countryCode: d.countryCode, agentName: 'Overcast', episodeId: d.episodeId ?? null, url: d.url ?? null }));
+      const rows = all.slice(offset, offset + limit).map((d) => ({ time: d.time, showUuid: opts.uuid, countryCode: d.countryCode, regionCode: d.regionCode ?? null, metroCode: d.metroCode ?? null, agentName: 'Overcast', episodeId: d.episodeId ?? null, url: d.url ?? null }));
       const more = offset + limit < all.length;
       return json(200, { rows, count: rows.length, queryTime: 1, ...(more ? { continuationToken: String(offset + limit) } : {}) });
     }
