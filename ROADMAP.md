@@ -14,7 +14,7 @@ Cleaning, leveling and transcribing audio on the server itself, so files never g
 - [ ] **Tier 4: Edits that cut.** A shared time map so that when audio is cut, chapters, transcripts and soundbites move with it. Then silence trimming, and filler-word removal ("um", "uh") using word timestamps from tier 3 (optional, per show)
 - [ ] **Tier 5: Transcript extras.** AI chapters, show-note drafts and possibly speaker labels built from the show's own transcript (no Auphonic needed), for the podcaster to review before saving
 - [ ] **Tier 6: Multitrack.** Several files per episode, per-track cleanup, ducking and mixing. The largest change, since uploads are single-file today
-- [ ] **Polish between tiers:** Test on a sample (hear the settings on 30 seconds before running a whole episode), Revert to original, embed artwork in uploads that skip processing, refresh the cover when artwork changes
+- [ ] **Polish between tiers:** Test on a sample (hear the settings on 30 seconds before running a whole episode), Revert to original (needs the kept original, so not after it is deleted), embed artwork in uploads that skip processing, refresh the cover when artwork changes
 
 ## Outside audio and AI services
 
@@ -67,6 +67,7 @@ PodSovereign doesn't stream today. Live shows point at an outside stream (Icecas
 - [ ] Publish a prebuilt app image on GitHub Container Registry, so installs and updates skip the local build (seconds instead of minutes)
 
 ## Recently completed
+- Free up storage: delete the kept originals of processed episodes after a number of days (off by default; site setting with a per-show override, a preview, and Delete now)
 - Transcripts made on your own server with whisper (tier 3): SRT, WebVTT, JSON and text files, per-show automatic mode, a model picker with downloads, and a button on each episode
 - Audio processing on your own server, tiers 1 and 2: presets (Loudness only, Voice clean, Studio voice, Custom), AI noise removal with RNNoise, adaptive leveling, a choice of four constant-bitrate MP3 outputs, the artwork embedded as the cover, loudness reported before and after
 - The dashboard in tabs: episode editor, show details, show settings and site settings each have a tab per section (arrow keys, Home and End work; the page remembers the tab)

@@ -272,7 +272,7 @@ export async function productionRequest(db: Db, config: Config, podcastId: strin
 // ───────────── jobs ─────────────
 
 interface Job {
-  id: string; podcast_id: string; episode_id: string; original_media_id: string | null; production_uuid: string | null;
+  id: string; podcast_id: string; episode_id: string; original_media_id: string | null; original_deleted_at: Date | null; production_uuid: string | null;
   status: 'starting' | 'processing' | 'importing' | 'done' | 'failed'; status_string: string | null; error: string | null;
   publish_intent: { pubDate: string | null } | null; created_at: Date; finished_at: Date | null;
   options: AiOptions | null; shownotes: Shownotes | null; shownotes_applied: boolean;
@@ -300,7 +300,7 @@ export async function processingView(q: Queryable, episodeId: string) {
   if (!j) return null;
   return {
     status: j.status, stage: j.status_string, error: j.error, publishWhenDone: !!j.publish_intent,
-    startedAt: j.created_at, finishedAt: j.finished_at, hasOriginal: !!j.original_media_id,
+    startedAt: j.created_at, finishedAt: j.finished_at, hasOriginal: !!j.original_media_id, originalDeletedAt: j.original_deleted_at ? new Date(j.original_deleted_at).toISOString() : null,
     provider: j.provider, progress: j.progress, result: j.result,
     chapters: j.options?.chapters ?? 'ours', makesShownotes: !!j.options?.shownotes,
     shownotes: j.shownotes, shownotesApplied: j.shownotes_applied,
@@ -316,6 +316,8 @@ async function inputMedia(q: Queryable, config: Config, podcastId: string, e: Ep
     if (j?.original_media_id) {
       const m = await maybeOne<{ id: string; public_path: string }>(q, `SELECT id, public_path FROM media_files WHERE id = $1 AND status = 'done'`, [j.original_media_id]);
       if (m) return { id: m.id, url: config.mediaBaseUrl + m.public_path };
+    } else if (await maybeOne(q, `SELECT 1 FROM auphonic_jobs WHERE episode_id = $1 AND original_deleted_at IS NOT NULL`, [e.id])) {
+      throw new AuphonicError('The original audio was deleted to free up space, so this episode can’t be reprocessed. Upload the audio again to process it.');
     }
   }
   const m = e.enclosure_media_id

@@ -75,3 +75,13 @@ whisper.cpp turns speech into text on this server. Nothing about the audio is se
 | Large turbo | 574 MB (quantized) | Other languages |
 
 whisper-cli is built into the Docker image from whisper.cpp (the first Update after this release takes a few extra minutes to build it). The model download needs the server to reach huggingface.co. Accuracy depends on the audio and model; check names and terms in the text before relying on it.
+
+## Freeing storage
+
+When audio is processed, the original upload is kept so Reprocess can start from it. Those originals are usually the biggest files in the bucket, so they can be deleted automatically after a while.
+
+- **Site settings → Media storage → Free up space:** delete originals of processed episodes after 7, 30, 90, 180 or 365 days. **Off by default.** The panel shows what would go right now, and a *Delete them now* button.
+- **Per show** (Settings → Audio processing → Originals of processed episodes): use the site setting, keep this show's originals forever, or choose its own number of days.
+- The clock starts when processing finished. The check runs every hour and skips an episode that is being processed, and never touches a file that is still an episode's audio, artwork, transcript or chapters file. It doesn't run while media is being moved between storages.
+- After an original is deleted, that episode can't be reprocessed (the editor says so) and a "Revert to original" or re-edit would have nothing to start from. Upload the audio again to process it.
+- Uploads nobody used (never saved into an episode or the show) are removed after 2 days by the hourly cleanup that already existed; the preview only counts them.

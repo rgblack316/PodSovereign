@@ -51,6 +51,7 @@ import { GeminiError, testGemini } from '../chapters-ai/gemini.js';
 import { enabledProviders, isConfigured, makeChapters, providerMenu, saveEnabledProviders, type ProviderId } from '../chapters-ai/index.js';
 import { PodChaptersError, saveShowSettings as savePodChaptersSettings, showSettings as podChaptersSettings, testPodChaptersKey } from '../podchapters/podchapters.js';
 import { ffmpegStatus } from '../audio/local.js';
+import { CleanupError, cleanupOriginals, cleanupPreview, saveShowRetention, saveSiteRetention, showRetention, siteRetention } from '../media/cleanup.js';
 import { queueTranscript, saveShowTranscription, saveSiteTranscription, showTranscription, siteTranscription, transcriptView } from '../transcribe/jobs.js';
 import { deleteModel, downloadStatus, installedModels, MODELS, startModelDownload, TranscribeError, whisperStatus } from '../transcribe/whisper.js';
 import { applyShownotes, handleWebhook, isRunning, latestJob, listPresets, processingView, saveShowSettings, setPublishIntent, showSettings, startProcessing, testAuphonicKey, AuphonicError } from '../auphonic/auphonic.js';
@@ -584,6 +585,40 @@ export function createApp(deps: AppDeps) {
     const f = await ffmpegStatus(true);
     const running = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM auphonic_jobs WHERE provider = 'local' AND status IN ('starting', 'processing', 'importing')`);
     sendJson(ctx.res, 200, { ffmpeg: f, queued: Number(running.rows[0]?.n ?? 0) });
+  });
+
+  // ── Freeing storage: delete kept originals of processed episodes after a number of days ──
+  const cleanupErr = (e: unknown): never => {
+    if (e instanceof CleanupError) throw new HttpError(400, e.message);
+    throw e;
+  };
+
+  router.get('/api/admin/site/cleanup', async (ctx) => {
+    await requireAdmin(ctx);
+    sendJson(ctx.res, 200, { days: await siteRetention(db), preview: await cleanupPreview(db) });
+  });
+
+  router.put('/api/admin/site/cleanup', async (ctx) => {
+    await requireAdmin(ctx);
+    const body = await readJson(ctx.req);
+    const days = await saveSiteRetention(db, body.days).catch(cleanupErr);
+    sendJson(ctx.res, 200, { days, preview: await cleanupPreview(db) });
+  });
+
+  router.post('/api/admin/site/cleanup/run', async (ctx) => {
+    await requireAdmin(ctx);
+    const freed = await cleanupOriginals(db, config, deps.log);
+    sendJson(ctx.res, 200, { freed, days: await siteRetention(db), preview: await cleanupPreview(db) });
+  });
+
+  router.get('/api/podcasts/:id/retention', async (ctx) => {
+    const { podcastId } = await requirePodcast(ctx, 'viewer');
+    sendJson(ctx.res, 200, await showRetention(db, podcastId));
+  });
+
+  router.put('/api/podcasts/:id/retention', async (ctx) => {
+    const { podcastId } = await requirePodcast(ctx, 'editor');
+    sendJson(ctx.res, 200, await saveShowRetention(db, podcastId, (await readJson(ctx.req)).days).catch(cleanupErr));
   });
 
   // ── Transcripts made on this server (whisper) ──
