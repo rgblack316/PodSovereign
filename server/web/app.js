@@ -2392,7 +2392,9 @@ async function viewEpisode(p, canEdit, episodeId) {
           },
         }, 'Use as the description')) : null));
     }
-    if (!isNew && auphOn && !running && !processNew && (ep.enclosure || processing?.hasOriginal)) {
+    if (!isNew && !running && !processNew && processing?.originalDeletedAt && !processing.hasOriginal) {
+      parts.push(h('p', { class: 'hint' }, `The original upload was deleted on ${new Date(processing.originalDeletedAt).toLocaleDateString()} to free up storage, so Reprocess isn’t available. Upload the audio again to process it.`));
+    } else if (!isNew && auphOn && !running && !processNew && (ep.enclosure || processing?.hasOriginal)) {
       parts.push(h('div', { class: 'actions', style: 'margin-top:4px' }, h('button', {
         type: 'button',
         onclick: async () => {
@@ -4026,6 +4028,39 @@ async function auphonicShowPanel(p, canEdit) {
   return panel;
 }
 
+function originalsShowPanel(p, canEdit) {
+  const panel = h('section', { class: 'panel' }, h('h2', null, 'Originals of processed episodes'), h('p', { class: 'hint' }, 'Loading…'));
+  api('GET', `/api/podcasts/${p.id}/retention`).then((r) => {
+    const sel = h('select', { disabled: !canEdit },
+      h('option', { value: '' }, r.site ? `Use the site setting (delete after ${r.site} days)` : 'Use the site setting (keep them)'),
+      h('option', { value: '0' }, 'Keep them forever'),
+      [7, 30, 90, 180, 365].map((d) => h('option', { value: String(d) }, `Delete after ${d} days`)));
+    sel.value = r.days === null ? '' : String(r.days);
+    if (sel.value !== (r.days === null ? '' : String(r.days))) sel.append(h('option', { value: String(r.days), selected: true }, `Delete after ${r.days} days`)), sel.value = String(r.days);
+    const err = formError();
+    const form = h('form', {
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        err.hidden = true;
+        busy(form, async () => {
+          try {
+            await api('PUT', `/api/podcasts/${p.id}/retention`, { days: sel.value === '' ? null : Number(sel.value) });
+            toast('Saved');
+          } catch (e) {
+            showError(err, e);
+          }
+        });
+      },
+    },
+    h('p', { class: 'muted' }, 'When audio is processed, the original upload is kept so you can Reprocess. Deleting old originals frees storage, but those episodes can’t be reprocessed afterwards. The processed audio in your feed is never touched.'),
+    field('Keep originals', sel),
+    err,
+    canEdit ? h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save')) : null);
+    panel.replaceChildren(h('h2', null, 'Originals of processed episodes'), form);
+  }).catch((e) => panel.replaceChildren(h('h2', null, 'Originals of processed episodes'), h('p', { class: 'error' }, e.message)));
+  return panel;
+}
+
 function transcriptsShowPanel(p, canEdit) {
   const panel = h('section', { class: 'panel' }, h('h2', null, 'Transcripts on this server'), h('p', { class: 'hint' }, 'Loading…'));
   api('GET', `/api/podcasts/${p.id}/transcription`).then((a) => {
@@ -4119,7 +4154,7 @@ async function tabSettings(p, canEdit, reload) {
   const parts = [
     ['podping', 'Podping', await tabPodping(p, canEdit, reload)],
     ['rebuild', 'Website rebuild', await siteBuildPanel(p, canEdit)],
-    ['auphonic', 'Audio processing', h('div', null, await auphonicShowPanel(p, canEdit), transcriptsShowPanel(p, canEdit))],
+    ['auphonic', 'Audio processing', h('div', null, await auphonicShowPanel(p, canEdit), transcriptsShowPanel(p, canEdit), originalsShowPanel(p, canEdit))],
     ['podchapters', 'AI chapters', await podchaptersShowPanel(p, canEdit)],
     ['prefixes', 'Stats prefixes', await tabPrefixes(p, canEdit, reload)],
     ['team', 'Team', await tabTeam(p, canEdit, reload)],
@@ -4480,7 +4515,7 @@ async function viewSite() {
     ['name', 'Name and logo', brandForm],
     ['address', 'Web address', addrForm],
     ['updates', 'Software updates', updatePanel()],
-    ['storage', 'Media storage', storagePanel(storage)],
+    ['storage', 'Media storage', h('div', null, storagePanel(storage), cleanupSitePanel())],
     ['usage', 'Storage used', usagePanel(usage)],
     ['verify', 'Ownership verification', verifyPanel(s)],
     ['backups', 'Backups', backupsPanel(backups)],
@@ -5456,6 +5491,58 @@ function providerInputs(p, values, { secretSaved, onSecret }) {
     const inp = h('input', { type: 'text', value: values[f.key] ?? '', placeholder: f.placeholder ?? '', autocomplete: 'off', spellcheck: 'false', oninput: (e) => { values[f.key] = e.target.value; } });
     return field(f.label, inp, f.hint);
   });
+}
+
+function cleanupSitePanel() {
+  const panel = h('section', { class: 'panel' }, h('h2', null, 'Free up space'), h('p', { class: 'hint' }, 'Loading…'));
+  const size = (b) => fmtBytes(b);
+  function draw(r, note) {
+    const sel = h('select', null,
+      h('option', { value: '' }, 'Never (keep them)'),
+      [7, 30, 90, 180, 365].map((d) => h('option', { value: String(d) }, `After ${d} days`)));
+    if (r.days && ![7, 30, 90, 180, 365].includes(r.days)) sel.append(h('option', { value: String(r.days) }, `After ${r.days} days`));
+    sel.value = r.days ? String(r.days) : '';
+    const pv = r.preview;
+    const err = formError();
+    panel.replaceChildren(
+      h('h2', null, 'Free up space'),
+      h('p', { class: 'muted' }, 'When audio is processed, the original upload is kept so an episode can be reprocessed. You can delete originals automatically after a while. The audio in your feeds, artwork, transcripts and chapters are never touched, and a show can override this under its Settings → Audio processing.'),
+      h('div', { class: 'fields-grid' }, field('Delete originals of processed episodes', sel, 'Off by default. Once deleted, those episodes can’t be reprocessed or reverted; upload the audio again to process it.')),
+      h('div', { class: 'actions' }, h('button', {
+        class: 'primary',
+        type: 'button',
+        onclick: async () => {
+          err.hidden = true;
+          try {
+            draw(await api('PUT', '/api/admin/site/cleanup', { days: sel.value === '' ? null : Number(sel.value) }), 'Saved');
+          } catch (e) {
+            showError(err, e);
+          }
+        },
+      }, 'Save')),
+      err,
+      h('h3', { class: 'sub' }, 'What can go now'),
+      h('ul', null,
+        h('li', null, r.days ? `Originals past ${r.days} days: ${pv.due.files} ${pv.due.files === 1 ? 'file' : 'files'}, ${size(pv.due.bytes)}` : 'Originals past the limit: turn the setting on to see them'),
+        h('li', null, `All kept originals of processed episodes: ${pv.kept.files} ${pv.kept.files === 1 ? 'file' : 'files'}, ${size(pv.kept.bytes)}`),
+        h('li', null, `Uploads never used in an episode: ${pv.unused.files} ${pv.unused.files === 1 ? 'file' : 'files'}, ${size(pv.unused.bytes)} (removed automatically after 2 days)`)),
+      h('p', { class: 'hint' }, 'The check runs every hour.'),
+      ...(r.days && pv.due.files ? [h('div', { class: 'actions' }, h('button', {
+        type: 'button',
+        onclick: async () => {
+          if (!confirm(`Delete ${pv.due.files} original ${pv.due.files === 1 ? 'file' : 'files'} (${size(pv.due.bytes)}) now? This can’t be undone.`)) return;
+          try {
+            const res = await api('POST', '/api/admin/site/cleanup/run');
+            draw(res, `Deleted ${res.freed.files} ${res.freed.files === 1 ? 'file' : 'files'}, freeing ${size(res.freed.bytes)}`);
+          } catch (e) {
+            toast(e.message);
+          }
+        },
+      }, 'Delete them now'))] : []));
+    if (note) toast(note);
+  }
+  api('GET', '/api/admin/site/cleanup').then((r) => draw(r)).catch((e) => panel.replaceChildren(h('h2', null, 'Free up space'), h('p', { class: 'error' }, e.message)));
+  return panel;
 }
 
 function storagePanel(storage) {

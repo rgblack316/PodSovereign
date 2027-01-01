@@ -9,6 +9,7 @@ import { loadSiteSettings } from './site/settings.js';
 import { createPgDb } from './db/pg.js';
 import { createApp } from './http/app.js';
 import { startImportWorker } from './import/importer.js';
+import { cleanupOriginals } from './media/cleanup.js';
 import { cleanupUploads, resumeUploads } from './media/uploads.js';
 import { startBackupWorker } from './backup/backups.js';
 import { startOp3Worker } from './stats/op3.js';
@@ -45,6 +46,7 @@ async function main() {
   void resumeUploads(db, config, log).catch((e) => log(`resume uploads: ${e.message}`));
   // Abandoned uploads and uploaded files never saved into an episode.
   const housekeeping = setInterval(() => void cleanupUploads(db, config, log).catch((e) => log(`cleanup: ${e.message}`)), 3600_000);
+  const originals = setInterval(() => void cleanupOriginals(db, config, log).catch((e) => log(`original cleanup: ${e.message}`)), 3600_000);
   const server = http.createServer(createApp({ db, config, log }));
   server.requestTimeout = 120_000;
   server.listen(config.port, config.host, () =>
@@ -55,6 +57,7 @@ async function main() {
     log(`${sig} received, shutting down`);
     server.close();
     clearInterval(housekeeping);
+    clearInterval(originals);
     backups.stop();
     op3.stop();
     auphonic.stop();
