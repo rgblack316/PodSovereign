@@ -312,3 +312,42 @@ test('every episode gets its downloads, not only the recent ones OP3’s own que
   const matched = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM op3_episodes WHERE podcast_id = $1 AND episode_id IS NOT NULL`, [id])).rows[0]!;
   assert.equal(matched.n, 3);
 });
+
+test('US downloads are counted by state and market (DMA); other countries are not', async () => {
+  const r = await admin.post('/api/podcasts', { title: 'Markets Show', slug: 'markets-show' });
+  const id = r.json.podcast.id;
+  fake.guids.add(r.json.podcast.podcastGuid);
+  const now = new Date();
+  const hit = (extra: Record<string, unknown>) => ({ time: new Date(now.getTime() - 3_600_000).toISOString(), ...extra }) as never;
+  fake.downloads.length = 0;
+  fake.downloads.push(
+    ...Array.from({ length: 3 }, () => hit({ countryCode: 'US', regionCode: 'WV', metroCode: '564' })),
+    hit({ countryCode: 'US', regionCode: 'WV', metroCode: '559' }),
+    ...Array.from({ length: 2 }, () => hit({ countryCode: 'US', regionCode: 'NY', metroCode: 501 })), // a number, as JSON may have it
+    hit({ countryCode: 'US', regionCode: 'wv', metroCode: '999' }), // a code we have no name for
+    hit({ countryCode: 'US', regionCode: null, metroCode: null }),
+    hit({ countryCode: 'US', regionCode: 'CA', metroCode: '0' }), // 0 = none
+    hit({ countryCode: 'CA', regionCode: 'ON', metroCode: '564' }), // not US: never counted here
+  );
+  await syncOp3Daily(db, cfg(), id, { now: new Date(now.getTime() + 60_000), pageSize: 100 });
+  const d = (await admin.get(`/api/podcasts/${id}/op3/daily?days=30`)).json;
+  assert.equal(d.usTotal, 9);
+  assert.equal(d.total, 10, 'countries still count everything');
+  assert.deepEqual(d.markets.map((m: any) => [m.code, m.name, m.downloads]), [
+    ['564', 'Charleston-Huntington', 3],
+    ['501', 'New York', 2],
+    ['559', 'Bluefield-Beckley-Oak Hill', 1],
+    ['999', 'Market 999', 1],
+    ['', 'Unknown market', 2], // unknown always last
+  ]);
+  assert.deepEqual(d.states.map((m: any) => [m.code, m.name, m.downloads]), [
+    ['WV', 'West Virginia', 5],
+    ['NY', 'New York', 2],
+    ['CA', 'California', 1],
+    ['', 'Unknown state', 1],
+  ]);
+  // Re-reading a day replaces its counts instead of adding to them.
+  await db.query(`UPDATE podcasts SET op3_history_at = NULL WHERE id = $1`, [id]);
+  await syncOp3Daily(db, cfg(), id, { now: new Date(now.getTime() + 120_000), pageSize: 100 });
+  assert.equal((await admin.get(`/api/podcasts/${id}/op3/daily?days=30`)).json.usTotal, 9);
+});

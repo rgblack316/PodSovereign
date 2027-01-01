@@ -794,6 +794,8 @@ function op3DailyPanels(p) {
   let days = 30;
   const chartPanel = h('section', { class: 'panel' });
   const countryPanel = h('section', { class: 'panel' });
+  const usPanel = h('section', { class: 'panel' });
+  let usView = 'markets';
   let timer = null;
   cleanup.push(() => clearTimeout(timer));
   const load = async () => {
@@ -804,6 +806,7 @@ function op3DailyPanels(p) {
     } catch (e) {
       chartPanel.replaceChildren(h('h2', null, 'Downloads by day'), h('p', { class: 'error' }, e.message));
       countryPanel.hidden = true;
+      usPanel.hidden = true;
       return;
     }
     const ranges = h('div', { class: 'page-sizes', role: 'group', 'aria-label': 'Time range' },
@@ -833,12 +836,33 @@ function op3DailyPanels(p) {
         h('p', { class: 'hint' }, `Share of downloads by country, ${days === 365 ? 'over the last year' : `over the last ${days} days`}.`),
         shareBars(top, d.total));
     }
+    // US markets (Nielsen DMA) and states: hidden until there are enough US downloads to show.
+    if (empty || d.usTotal < 50) usPanel.hidden = true;
+    else {
+      usPanel.hidden = false;
+      const rows = (usView === 'markets' ? d.markets : d.states).map((r) => ({ name: r.code ? r.name : 'Unknown', downloads: r.downloads }));
+      const known = rows.filter((r) => r.name !== 'Unknown');
+      const top = known.slice(0, 10);
+      const rest = known.slice(10).reduce((a, r) => a + r.downloads, 0);
+      if (rest) top.push({ name: usView === 'markets' ? 'Other markets' : 'Other states', downloads: rest });
+      const unknown = rows.find((r) => r.name === 'Unknown');
+      if (unknown) top.push(unknown);
+      const toggle = h('div', { class: 'page-sizes', role: 'group', 'aria-label': 'Group US downloads by' },
+        [['markets', 'Markets'], ['states', 'States']].map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String(k === usView), onclick: () => { usView = k; load(); } }, label)));
+      usPanel.replaceChildren(
+        h('div', { class: 'row', style: 'justify-content:space-between;align-items:flex-start' },
+          h('div', null, h('h2', null, 'United States'),
+            h('p', { class: 'hint' }, `${fmtNum(d.usTotal)} US downloads ${days === 365 ? 'over the last year' : `over the last ${days} days`}, by ${usView === 'markets' ? 'market (Nielsen DMA)' : 'state'}. Locations come from the listener’s IP address, so they’re approximate.`)),
+          toggle),
+        shareBars(top, d.usTotal));
+    }
     if (d.syncing) timer = setTimeout(load, 4000);
   };
   chartPanel.append(h('h2', null, 'Downloads by day'), h('p', { class: 'hint' }, 'Loading…'));
   countryPanel.hidden = true;
+  usPanel.hidden = true;
   load();
-  return [chartPanel, countryPanel];
+  return [chartPanel, countryPanel, usPanel];
 }
 
 async function tabOp3(p, canEdit, reload) {
